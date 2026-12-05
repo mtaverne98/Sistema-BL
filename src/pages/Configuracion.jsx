@@ -11,6 +11,7 @@ import {
   getAuthUrl,
   checkConnectionServer, disconnectServer, syncViaEdgeFunction,
   getSyncSettings, setSyncEnabled,
+  registerWebhook, unregisterWebhook, getWebhookStatus,
 } from '../lib/googleCalendar'
 import {
   getDriveAuthUrl, checkDriveConnection, disconnectDrive,
@@ -44,6 +45,8 @@ function GoogleCalendarCard() {
   const [lastSyncAt,   setLastSyncAt]   = useState(null)
   const [syncStatus,   setSyncStatus]   = useState(null) // 'syncing'|'done'|'error'
   const [syncMsg,      setSyncMsg]      = useState('')
+  const [webhook,      setWebhook]      = useState(null) // { registered, expiresAt }
+  const [webhookBusy,  setWebhookBusy]  = useState(false)
 
   useEffect(() => {
     async function check() {
@@ -54,6 +57,8 @@ function GoogleCalendarCard() {
         const settings = await getSyncSettings(supabase)
         setSyncEnabledS(settings.sync_enabled !== false)
         setLastSyncAt(settings.last_sync_at)
+        const wh = await getWebhookStatus(supabase)
+        setWebhook(wh)
       }
       setLoading(false)
     }
@@ -102,9 +107,11 @@ function GoogleCalendarCard() {
     setSyncMsg('Sincronizando audiencias con Google Calendar…')
     try {
       const result = await syncViaEdgeFunction()
-      const { created = 0, updated = 0, total = 0 } = result
+      const { created = 0, updated = 0, total = 0, imported = 0 } = result
       setSyncStatus('done')
-      setSyncMsg(`${total} audiencias procesadas · ${created} creadas · ${updated} actualizadas`)
+      const parts = [`${total} procesadas`, `${created} creadas`, `${updated} actualizadas`]
+      if (imported > 0) parts.push(`${imported} importadas desde Google`)
+      setSyncMsg(parts.join(' · '))
       setLastSyncAt(new Date().toISOString())
       setTimeout(() => { setSyncStatus(null); setSyncMsg('') }, 6000)
     } catch (e) {
@@ -240,6 +247,66 @@ function GoogleCalendarCard() {
               {syncMsg}
             </div>
           )}
+
+          {/* Real-time webhook section */}
+          <div className="bg-gray-50/60 border border-gray-100 rounded-xl px-4 py-3 space-y-2.5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-gray-700">Notificaciones en tiempo real</p>
+                <p className="text-[11px] text-gray-400 mt-0.5">
+                  {webhook?.registered
+                    ? `Activo · Google notifica cambios al instante`
+                    : 'Inactivo · los cambios en Google Calendar no se reflejan hasta la próxima sync manual'}
+                </p>
+                {webhook?.expiresAt && webhook.registered && (
+                  <p className="text-[11px] text-gray-400 mt-0.5">
+                    Vence: {new Date(webhook.expiresAt).toLocaleDateString('es-CL')}
+                  </p>
+                )}
+              </div>
+              {webhook?.registered
+                ? <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-100 flex-shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    Activo
+                  </span>
+                : <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-400 flex-shrink-0">
+                    Inactivo
+                  </span>
+              }
+            </div>
+            <button
+              disabled={webhookBusy}
+              onClick={async () => {
+                setWebhookBusy(true)
+                try {
+                  if (webhook?.registered) {
+                    await unregisterWebhook(supabase)
+                    setWebhook({ registered: false })
+                  } else {
+                    const result = await registerWebhook(supabase)
+                    setWebhook({ registered: true, expiresAt: result.expiresAt })
+                  }
+                } catch (e) {
+                  setSyncStatus('error')
+                  setSyncMsg(e.message)
+                  setTimeout(() => { setSyncStatus(null); setSyncMsg('') }, 6000)
+                } finally {
+                  setWebhookBusy(false)
+                }
+              }}
+              className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg transition-colors disabled:opacity-40 ${
+                webhook?.registered
+                  ? 'bg-white border border-gray-200 text-gray-500 hover:border-red-200 hover:text-red-500'
+                  : 'bg-[#2570BA] text-white hover:bg-[#2570BA]/90'
+              }`}
+            >
+              {webhookBusy
+                ? <Loader size={12} className="animate-spin" />
+                : webhook?.registered ? <Unlink size={12} /> : <Bell size={12} />
+              }
+              {webhook?.registered ? 'Desactivar' : 'Activar notificaciones'}
+            </button>
+          </div>
 
           {/* Disconnect */}
           <div className="pt-2 border-t border-gray-50">

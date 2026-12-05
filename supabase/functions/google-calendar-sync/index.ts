@@ -68,6 +68,30 @@ async function getValidToken(supabase: ReturnType<typeof createClient>) {
   return { accessToken: data.access_token as string, refreshToken: data.refresh_token as string }
 }
 
+// ── Parse GCal event → audiencia row ─────────────────────────────────────────
+function gcalEventToAudiencia(event: Record<string, unknown>) {
+  const summary = (event.summary as string) || ''
+  const sep = summary.includes(' – ') ? ' – ' : ' - '
+  const parts = summary.split(sep)
+  const tipo           = parts[0]?.trim() || 'Audiencia'
+  const cliente_nombre = parts[1]?.trim() || null
+
+  const start  = event.start as Record<string, string>
+  const fecha  = (start?.dateTime || start?.date || '').slice(0, 10)
+  const hora   = start?.dateTime ? start.dateTime.slice(11, 16) : null
+
+  const desc = (event.description as string) || ''
+  const ritMatch = desc.match(/RIT:\s*(.+)/im)
+  const causa_rit = ritMatch ? ritMatch[1].trim() : null
+
+  const location = (event.location as string) || ''
+  const locParts = location.split(',').map(s => s.trim())
+  const tribunal = locParts[0] || null
+  const sala     = locParts[1] || null
+
+  return { tipo, fecha, hora, cliente_nombre, tribunal, sala, causa_rit, notas: desc || null, estado: 'Pendiente', google_event_id: event.id as string }
+}
+
 // ── Build GCal event from audiencia ──────────────────────────────────────────
 function toGCalEvent(a: Record<string, string>) {
   const tz   = 'America/Santiago'
@@ -239,7 +263,54 @@ serve(async (req) => {
       .eq('id', TOKEN_ROW_ID)
 
     console.log('Sync done — created:', created, 'updated:', updated, 'errors:', errors)
-    return json({ ok: true, created, updated, errors, total: (audiencias ?? []).length })
+
+    // ── Reverse sync: GCal "Sistema BL" calendar → new audiencias in Supabase ──
+    let imported = 0
+    try {
+      const twoWeeksAgo = new Date()
+      twoWeeksAgo.setDate(twoWeeksAgo.getDate() - 14)
+      const gcalParams = new URLSearchParams({
+        timeMin:      twoWeeksAgo.toISOString().slice(0, 10) + 'T00:00:00-03:00',
+        maxResults:   '500',
+        singleEvents: 'true',
+        orderBy:      'startTime',
+      })
+
+      const gcalRes = await fetch(`${GCAL_BASE}/${calEnc}/events?${gcalParams}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      })
+      const gcalData = await gcalRes.json()
+      const gcalEvents = ((gcalData.items ?? []) as Record<string, unknown>[]).filter(e => e.status !== 'cancelled')
+
+      const { data: allAuds } = await supabase
+        .from('audiencias')
+        .select('google_event_id')
+        .not('google_event_id', 'is', null)
+
+      const knownIds = new Set((allAuds ?? []).map((a: Record<string, unknown>) => a.google_event_id as string))
+
+      for (const event of gcalEvents) {
+        if (knownIds.has(event.id as string)) continue
+        const aud = gcalEventToAudiencia(event)
+        if (!aud.fecha) continue
+        const { error: impErr } = await supabase.from('audiencias').insert([aud])
+        if (!impErr) {
+          imported++
+          console.log('Imported from GCal:', event.summary)
+        }
+      }
+
+      // Store sync token for webhook delta syncs
+      if (gcalData.nextSyncToken) {
+        await supabase.from('google_tokens').update({ gcal_sync_token: gcalData.nextSyncToken }).eq('id', TOKEN_ROW_ID)
+      }
+
+      console.log('Reverse sync done — imported:', imported)
+    } catch (e) {
+      console.warn('Reverse sync error:', (e as Error).message)
+    }
+
+    return json({ ok: true, created, updated, errors, total: (audiencias ?? []).length, imported })
   } catch (e) {
     console.error('Fatal error:', (e as Error).message)
     return json({ ok: false, error: (e as Error).message }, 500)

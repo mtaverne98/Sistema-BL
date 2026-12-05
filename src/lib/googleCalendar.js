@@ -296,6 +296,77 @@ export async function fetchExternalGCalEvents(weekStart, weekEnd, supabase) {
   }
 }
 
+// ── Webhook registration (real-time Google→Sistema BL sync) ──────────────────
+const WEBHOOK_EF_URL = `${SUPABASE_URL}/functions/v1/google-calendar-webhook`
+
+export async function registerWebhook(supabase) {
+  const token = await getValidToken()
+  const calId = await getBLCalendarId(token, supabase)
+
+  // Stop existing channel first
+  const { data: row } = await supabase.from('google_tokens')
+    .select('webhook_channel_id, webhook_resource_id')
+    .eq('id', TOKEN_ROW_ID).single()
+  if (row?.webhook_channel_id && row?.webhook_resource_id) {
+    try {
+      await fetch('https://www.googleapis.com/calendar/v3/channels/stop', {
+        method:  'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: row.webhook_channel_id, resourceId: row.webhook_resource_id }),
+      })
+    } catch {}
+  }
+
+  const channelId = crypto.randomUUID()
+  const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calId)}/events/watch`, {
+    method:  'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: channelId, type: 'web_hook', address: WEBHOOK_EF_URL }),
+  })
+  const data = await res.json()
+  if (data.error) throw new Error(data.error.message || 'Error al registrar webhook')
+
+  const expiresAt = new Date(Number(data.expiration)).toISOString()
+  await supabase.from('google_tokens').update({
+    webhook_channel_id:  data.id,
+    webhook_resource_id: data.resourceId,
+    webhook_expires_at:  expiresAt,
+  }).eq('id', TOKEN_ROW_ID)
+
+  return { channelId: data.id, expiresAt }
+}
+
+export async function unregisterWebhook(supabase) {
+  const { data } = await supabase.from('google_tokens')
+    .select('webhook_channel_id, webhook_resource_id')
+    .eq('id', TOKEN_ROW_ID).single()
+  if (!data?.webhook_channel_id) return
+  try {
+    const token = await getValidToken()
+    await fetch('https://www.googleapis.com/calendar/v3/channels/stop', {
+      method:  'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: data.webhook_channel_id, resourceId: data.webhook_resource_id }),
+    })
+  } catch {}
+  await supabase.from('google_tokens').update({
+    webhook_channel_id:  null,
+    webhook_resource_id: null,
+    webhook_expires_at:  null,
+  }).eq('id', TOKEN_ROW_ID)
+}
+
+export async function getWebhookStatus(supabase) {
+  try {
+    const { data } = await supabase.from('google_tokens')
+      .select('webhook_channel_id, webhook_expires_at')
+      .eq('id', TOKEN_ROW_ID).maybeSingle()
+    if (!data?.webhook_channel_id) return { registered: false }
+    const expired = data.webhook_expires_at && new Date(data.webhook_expires_at) < new Date()
+    return { registered: !expired, expiresAt: data.webhook_expires_at, expired: !!expired }
+  } catch { return { registered: false } }
+}
+
 // ── Batch sync via Edge Function (used in Configuracion) ─────────────────────
 export async function syncViaEdgeFunction() {
   const res = await fetch(SYNC_EF_URL, {
