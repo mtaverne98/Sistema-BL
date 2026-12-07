@@ -1,0 +1,2 @@
+[functions.drive-auto-sync]
+verify_jwt = false
