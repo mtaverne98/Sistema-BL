@@ -325,15 +325,51 @@ function GoogleCalendarCard() {
 }
 
 // ── Google Drive card ─────────────────────────────────────────────────────────
+const DRIVE_REGISTER_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/drive-watch-register`
+
+async function getDriveWebhookStatus() {
+  const res = await fetch(DRIVE_REGISTER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'status' }),
+  })
+  return res.json()
+}
+async function activateDriveWebhook() {
+  const res = await fetch(DRIVE_REGISTER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  return res.json()
+}
+async function deactivateDriveWebhook() {
+  const res = await fetch(DRIVE_REGISTER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'stop' }),
+  })
+  return res.json()
+}
+
 function GoogleDriveCard() {
   const location = useLocation()
-  const [connected, setConnected] = useState(false)
-  const [loading,   setLoading]   = useState(true)
-  const [status,    setStatus]    = useState(null) // 'error'
-  const [statusMsg, setStatusMsg] = useState('')
+  const [connected,       setConnected]       = useState(false)
+  const [loading,         setLoading]         = useState(true)
+  const [status,          setStatus]          = useState(null) // 'error'
+  const [statusMsg,       setStatusMsg]       = useState('')
+  const [driveWebhook,    setDriveWebhook]    = useState(null) // { registered, expiresAt }
+  const [driveWebhookBusy, setDriveWebhookBusy] = useState(false)
 
   useEffect(() => {
-    checkDriveConnection(supabase).then(ok => { setConnected(ok); setLoading(false) })
+    checkDriveConnection(supabase).then(async ok => {
+      setConnected(ok)
+      if (ok) {
+        const wh = await getDriveWebhookStatus()
+        setDriveWebhook(wh)
+      }
+      setLoading(false)
+    })
   }, [])
 
   useEffect(() => {
@@ -355,6 +391,26 @@ function GoogleDriveCard() {
     setConnected(false)
     setStatus(null)
     setStatusMsg('')
+    setDriveWebhook(null)
+  }
+
+  async function handleDriveWebhook() {
+    setDriveWebhookBusy(true)
+    try {
+      if (driveWebhook?.registered && !driveWebhook?.expired) {
+        await deactivateDriveWebhook()
+        setDriveWebhook({ registered: false, expiresAt: null })
+      } else {
+        const res = await activateDriveWebhook()
+        if (res.ok) setDriveWebhook({ registered: true, expiresAt: res.expiresAt })
+        else throw new Error(res.error || 'Error al activar')
+      }
+    } catch (e) {
+      setStatus('error')
+      setStatusMsg(e.message)
+    } finally {
+      setDriveWebhookBusy(false)
+    }
   }
 
   return (
@@ -425,6 +481,40 @@ function GoogleDriveCard() {
             <CheckCircle size={14} className="text-emerald-500 flex-shrink-0 mt-0.5" />
             <p className="text-xs text-emerald-700">Drive conectado. Puedes subir documentos desde la pestaña Documentos en cada causa.</p>
           </div>
+
+          {/* Drive webhook */}
+          <div className="pt-3 border-t border-gray-100">
+            <div className="flex items-start justify-between gap-3 mb-2">
+              <div>
+                <p className="text-xs font-semibold text-[#1a2e4a]">Sincronización automática</p>
+                <p className="text-[11px] text-gray-400 mt-0.5">
+                  {driveWebhook?.registered && !driveWebhook?.expired
+                    ? 'Activo · los archivos nuevos en Drive aparecen solos en Documentos'
+                    : 'Inactivo · sincronización manual desde cada causa'}
+                </p>
+              </div>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 mt-0.5 ${
+                driveWebhook?.registered && !driveWebhook?.expired
+                  ? 'bg-emerald-50 text-emerald-600 border border-emerald-100'
+                  : 'bg-gray-50 text-gray-400 border border-gray-100'
+              }`}>
+                {driveWebhook?.registered && !driveWebhook?.expired ? 'Activo' : 'Inactivo'}
+              </span>
+            </div>
+            <button
+              onClick={handleDriveWebhook}
+              disabled={driveWebhookBusy}
+              className="flex items-center gap-2 text-xs font-semibold px-3.5 py-2 rounded-xl bg-[#1A2E4A] text-white hover:bg-[#1A2E4A]/90 disabled:opacity-50 transition-colors"
+            >
+              {driveWebhookBusy
+                ? <Loader size={12} className="animate-spin" />
+                : <Bell size={12} />}
+              {driveWebhook?.registered && !driveWebhook?.expired
+                ? 'Desactivar sincronización'
+                : 'Activar sincronización automática'}
+            </button>
+          </div>
+
           <div className="pt-2 border-t border-gray-50">
             <button
               onClick={handleDisconnect}

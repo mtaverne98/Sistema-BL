@@ -1,0 +1,2 @@
+[functions.alertas-diarias]
+verify_jwt = false

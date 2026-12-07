@@ -1,0 +1,2 @@
+[functions.drive-webhook]
+verify_jwt = false

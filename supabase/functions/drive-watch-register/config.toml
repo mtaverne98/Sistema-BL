@@ -1,0 +1,2 @@
+[functions.drive-watch-register]
+verify_jwt = false
