@@ -2832,32 +2832,9 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
             if (!file) return
             e.target.value = ''
             try {
-              // Leer archivo como base64
-              const arrayBuffer = await file.arrayBuffer()
-              const bytes       = new Uint8Array(arrayBuffer)
-              const binary      = bytes.reduce((acc, b) => acc + String.fromCharCode(b), '')
-              const fileBase64  = btoa(binary)
-
-              // Subir via edge function (usa service account para shared drive)
-              const SUPABASE_URL  = import.meta.env.VITE_SUPABASE_URL
-              const SUPABASE_ANON = import.meta.env.VITE_SUPABASE_ANON_KEY
-              const res = await fetch(`${SUPABASE_URL}/functions/v1/drive-get-folder`, {
-                method:  'POST',
-                headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON, Authorization: `Bearer ${SUPABASE_ANON}` },
-                body: JSON.stringify({
-                  causa_id:       causa.id,
-                  cliente_nombre: causa.cliente_nombre,
-                  rit:            causa.rit,
-                  ruc:            causa.ruc,
-                  filename:       file.name,
-                  mimeType:       file.type || 'application/octet-stream',
-                  fileBase64,
-                }),
-              })
-              const result = await res.json()
-              if (result.error) throw new Error(result.error)
-
-              const driveFile = result.file
+              const token     = await getValidDriveToken()
+              const folderId  = await findOrCreateCausaFolder(token, causa, analisisMeta, supabase)
+              const driveFile = await uploadFileToDrive(token, folderId, file)
               await supabase.from('documentos').insert({
                 causa_id:          causa.id,
                 nombre:            driveFile.name,
@@ -2870,16 +2847,19 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
                 fecha_creacion:    new Date().toISOString().slice(0, 10),
               })
               setDocumentosDrive(prev => [{
-                nombre:         driveFile.name,
-                url:            driveFile.webViewLink,
-                drive_url:      driveFile.webViewLink,
-                drive_mime:     driveFile.mimeType,
-                drive_file_id:  driveFile.id,
-                fuente:         'drive_manual',
-                fecha_creacion: new Date().toISOString().slice(0, 10),
+                nombre:            driveFile.name,
+                url:               driveFile.webViewLink,
+                drive_url:         driveFile.webViewLink,
+                drive_mime:        driveFile.mimeType,
+                fuente:            'drive_manual',
+                fecha_creacion:    new Date().toISOString().slice(0, 10),
               }, ...prev])
             } catch (err) {
-              alert('Error al subir: ' + err.message)
+              if (err.message?.includes('reconectar')) {
+                alert('El acceso a Drive expiró. Ve a Configuración → Integraciones y reconecta Google Drive.')
+              } else {
+                alert('Error al subir: ' + err.message)
+              }
             }
           }
 

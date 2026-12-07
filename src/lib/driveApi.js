@@ -70,9 +70,10 @@ export async function findOrCreateCausaFolder(token, causa, analisisMeta, supaba
   const driveParams = { supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', driveId: SHARED_DRIVE_ID, corpora: 'drive' }
 
   async function searchFolder(name, parentId) {
-    const parentClause = parentId ? ` and '${parentId}' in parents` : ` and '${SHARED_DRIVE_ID}' in parents`
-    const q = `name = '${name.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false${parentClause}`
-    const qs = new URLSearchParams({ ...driveParams, q, fields: 'files(id,name)' })
+    // Sin corpora=drive: solo supportsAllDrives + parent en la query
+    const parentClause = parentId ? `'${parentId}' in parents` : `'${SHARED_DRIVE_ID}' in parents`
+    const q = `${parentClause} and name = '${name.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+    const qs = new URLSearchParams({ supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', q, fields: 'files(id,name)' })
     const res = await fetch(`https://www.googleapis.com/drive/v3/files?${qs}`, {
       headers: { Authorization: `Bearer ${token}` },
     })
@@ -89,7 +90,6 @@ export async function findOrCreateCausaFolder(token, causa, analisisMeta, supaba
         name,
         mimeType: 'application/vnd.google-apps.folder',
         parents:  [parentId || SHARED_DRIVE_ID],
-        driveId:  SHARED_DRIVE_ID,
       }),
     })
     const data = await res.json()

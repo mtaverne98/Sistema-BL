@@ -29,6 +29,7 @@ async function getServiceAccountToken(): Promise<string> {
   const hdr = enc({ alg: 'RS256', typ: 'JWT' })
   const pay = enc({
     iss: sa.client_email,
+    sub: 'mtaverne@bianchileiva.cl',
     scope: 'https://www.googleapis.com/auth/drive',
     aud: 'https://oauth2.googleapis.com/token',
     iat: now, exp: now + 3600,
