@@ -1,0 +1,2 @@
+[functions.drive-get-folder]
+verify_jwt = false
