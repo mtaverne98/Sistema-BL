@@ -1,5 +1,5 @@
 // ── Google Drive API ──────────────────────────────────────────────────────────
-// Scope: drive.file — solo archivos que la app crea/sube.
+// Scope: drive — acceso completo necesario para shared drives.
 // Tokens almacenados en google_tokens con tipo = 'drive' (fila separada de Calendar).
 
 const CLIENT_ID       = import.meta.env.VITE_GOOGLE_CLIENT_ID
@@ -7,7 +7,7 @@ const REDIRECT_URI    = 'https://zzcdkjoetgclbtcuqswr.supabase.co/functions/v1/g
 const SUPABASE_URL    = 'https://zzcdkjoetgclbtcuqswr.supabase.co'
 const SUPABASE_ANON   = import.meta.env.VITE_SUPABASE_ANON_KEY
 const REFRESH_EF_URL  = `${SUPABASE_URL}/functions/v1/google-token-refresh`
-const DRIVE_SCOPE     = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/spreadsheets'
+const DRIVE_SCOPE     = 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/spreadsheets'
 const DRIVE_ROW_ID    = '00000000-0000-0000-0000-000000000002'
 const SHARED_DRIVE_ID = '1qS_tWyJItFqccW6Ig8MpmvSs2hhQ-_1a'
 
