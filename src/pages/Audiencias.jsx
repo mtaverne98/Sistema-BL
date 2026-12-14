@@ -1030,6 +1030,13 @@ export default function Audiencias() {
   useEffect(() => {
     fetchAudiencias()
     fetchClientes()
+
+    const channel = supabase.channel('audiencias-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'audiencias' }, fetchAudiencias)
+      .subscribe()
+
+    const timer = setInterval(fetchAudiencias, 60_000)
+    return () => { supabase.removeChannel(channel); clearInterval(timer) }
   }, [fetchAudiencias, fetchClientes])
 
   // Esc closes open form

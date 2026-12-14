@@ -931,6 +931,14 @@ export default function Plazos() {
     fetchPlazos()
     fetchCausas()
     fetchTareas()
+
+    const channel = supabase.channel('plazos-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'plazos' }, fetchPlazos)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tareas' }, fetchTareas)
+      .subscribe()
+
+    const timer = setInterval(fetchPlazos, 60_000)
+    return () => { supabase.removeChannel(channel); clearInterval(timer) }
   }, [fetchPlazos, fetchCausas, fetchTareas])
 
   // Esc closes open form or panel (form takes priority)
