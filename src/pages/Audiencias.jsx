@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   Search, Video, MapPin, Calendar, ChevronDown,
   Copy, ExternalLink, CheckCircle, FileText, Users, Check,
@@ -441,6 +442,15 @@ function DateBlock({ fecha, hora }) {
 // ── CardAudiencia ─────────────────────────────────────────────────────────────
 function CardAudiencia({ audiencia: aud, onUpdate, onDeleteRequest }) {
   const [expanded, setExpanded] = useState(false)
+  const navigate = useNavigate()
+
+  function irAlCliente(e) {
+    e.stopPropagation()
+    if (!aud.cliente_id) return
+    const ps = JSON.parse(sessionStorage.getItem('ps.clientes') ?? '{}')
+    sessionStorage.setItem('ps.clientes', JSON.stringify({ ...ps, selectedId: aud.cliente_id }))
+    navigate('/clientes')
+  }
   const { indicator } = getDayInfo(aud.fecha)
   const isInactiva    = aud.estado !== 'Programada'
   const eStyles       = ESTADO_AUD[aud.estado] || ESTADO_AUD['Programada']
@@ -471,9 +481,18 @@ function CardAudiencia({ audiencia: aud, onUpdate, onDeleteRequest }) {
           <span className="text-[10px] font-semibold text-gray-300 uppercase tracking-wider">
             {aud.tipo}
           </span>
-          <span className="text-sm font-semibold text-gray-900 leading-tight uppercase">
-            {aud.cliente_nombre}
-          </span>
+          {aud.cliente_id ? (
+            <button
+              onClick={irAlCliente}
+              className="text-sm font-semibold text-gray-900 leading-tight uppercase text-left hover:text-[#2570BA] transition-colors"
+            >
+              {aud.cliente_nombre}
+            </button>
+          ) : (
+            <span className="text-sm font-semibold text-gray-900 leading-tight uppercase">
+              {aud.cliente_nombre}
+            </span>
+          )}
           <div className="flex items-center gap-1 text-[11px] text-gray-400">
             <MapPin size={10} className="flex-shrink-0" />
             <span className="truncate">{aud.tribunal}</span>
