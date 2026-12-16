@@ -247,7 +247,7 @@ export default function Pendientes({ causaId: causaIdProp, causaFija, mostrarEnc
     const texto = input.trim()
     if (!texto) return
     const { data, error } = await supabase.from('pendientes')
-      .insert([{ descripcion: texto, tipo: 'Gestión', asignada: 'MT', listo: false }])
+      .insert([{ descripcion: texto, tipo: 'Gestión', asignada_a: 'MT', listo: false }])
       .select()
     if (error) {
       console.error('[pendientes] insert:', error)
@@ -452,8 +452,9 @@ export default function Pendientes({ causaId: causaIdProp, causaFija, mostrarEnc
 // ════════════════════════════════════════════════════════════════════════════
 const TIPOS   = ['Escrito', 'Revisión', 'Gestión', 'Envío', 'Otro']
 const ASIGNA  = ['MT', 'AB']
-const CHIP_T  = { Escrito: 'bg-blue-50 text-blue-700', Revisión: 'bg-violet-50 text-violet-700', Gestión: 'bg-teal-50 text-teal-700', Envío: 'bg-amber-50 text-amber-800', Otro: 'bg-gray-100 text-gray-600' }
+const CHIP_T  = { Escrito: 'bg-blue-50 text-blue-700', Revisión: 'bg-violet-50 text-violet-700', 'Gestión': 'bg-teal-50 text-teal-700', Envío: 'bg-amber-50 text-amber-800', Otro: 'bg-gray-100 text-gray-600' }
 const CHIP_A  = { MT: 'bg-orange-50 text-orange-700', AB: 'bg-purple-50 text-purple-700' }
+// Alias de columnas reales: asignada_a → asignada (UI), link_drive → drive_url (UI)
 
 function todayStr() { return new Date().toISOString().slice(0, 10) }
 
@@ -461,9 +462,9 @@ function ModalCausa({ initial, causaFija, onSave, onClose }) {
   const [form, setForm] = useState({
     descripcion:  initial?.descripcion  || '',
     tipo:         initial?.tipo         || 'Gestión',
-    asignada:     initial?.asignada     || 'MT',
+    asignada_a:   initial?.asignada_a   || 'MT',
     fecha_limite: initial?.fecha_limite || '',
-    drive_url:    initial?.drive_url    || '',
+    link_drive:   initial?.link_drive   || '',
   })
   const [guardando, setGuardando] = useState(false)
   const ref = useRef(null)
@@ -473,7 +474,7 @@ function ModalCausa({ initial, causaFija, onSave, onClose }) {
     e.preventDefault()
     if (!form.descripcion.trim()) return
     setGuardando(true)
-    await onSave({ descripcion: form.descripcion.trim(), tipo: form.tipo, asignada: form.asignada, fecha_limite: form.fecha_limite || null, drive_url: form.drive_url.trim() || null })
+    await onSave({ descripcion: form.descripcion.trim(), tipo: form.tipo, asignada_a: form.asignada_a, fecha_limite: form.fecha_limite || null, link_drive: form.link_drive.trim() || null })
     setGuardando(false)
   }
 
@@ -503,8 +504,8 @@ function ModalCausa({ initial, causaFija, onSave, onClose }) {
               <label className="block text-[10px] text-gray-500 mb-1">Asignada</label>
               <div className="flex gap-2">
                 {ASIGNA.map(a => (
-                  <button key={a} type="button" onClick={() => setForm(f => ({ ...f, asignada: a }))}
-                    className={`flex-1 py-2 text-xs font-semibold rounded-lg border transition-colors ${form.asignada === a ? (a === 'MT' ? 'bg-orange-500 text-white border-orange-500' : 'bg-purple-600 text-white border-purple-600') : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
+                  <button key={a} type="button" onClick={() => setForm(f => ({ ...f, asignada_a: a }))}
+                    className={`flex-1 py-2 text-xs font-semibold rounded-lg border transition-colors ${form.asignada_a === a ? (a === 'MT' ? 'bg-orange-500 text-white border-orange-500' : 'bg-purple-600 text-white border-purple-600') : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
                     {a}
                   </button>
                 ))}
@@ -513,7 +514,7 @@ function ModalCausa({ initial, causaFija, onSave, onClose }) {
           </div>
           <div>
             <label className="block text-[10px] text-gray-500 mb-1">Link de Drive</label>
-            <input value={form.drive_url} onChange={e => setForm(f => ({ ...f, drive_url: e.target.value }))}
+            <input value={form.link_drive} onChange={e => setForm(f => ({ ...f, link_drive: e.target.value }))}
               placeholder="https://docs.google.com/…"
               className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba]"/>
           </div>
@@ -584,14 +585,14 @@ function EmbebidoCausa({ pendientes, setPendientes, cargando, causaIdProp, causa
             <p className="text-xs text-gray-800 leading-relaxed">{p.descripcion}</p>
             <div className="flex flex-wrap gap-1.5 mt-1.5">
               <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${CHIP_T[p.tipo] || 'bg-gray-100 text-gray-600'}`}>{p.tipo}</span>
-              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${CHIP_A[p.asignada] || 'bg-gray-100 text-gray-600'}`}>{p.asignada}</span>
+              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${CHIP_A[p.asignada_a] || 'bg-gray-100 text-gray-600'}`}>{p.asignada_a}</span>
               {p.fecha_limite && (
                 <span className={`text-[10px] ${p.fecha_limite < today ? 'text-red-500 font-semibold' : 'text-gray-400'}`}>
                   {p.fecha_limite.split('-').reverse().join('-')}
                 </span>
               )}
-              {p.drive_url && (
-                <a href={p.drive_url} target="_blank" rel="noreferrer"
+              {p.link_drive && (
+                <a href={p.link_drive} target="_blank" rel="noreferrer"
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100">
                   <FileText size={9}/> Drive <ExternalLink size={8}/>
                 </a>
