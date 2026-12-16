@@ -5,7 +5,7 @@ import {
   Download, Plus, AlignLeft, X, Loader2, AlertCircle, Trash2,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { pushAudiencia, deleteAudienciaGEvent } from '../lib/googleCalendar'
+import { pushAudiencia, deleteAudienciaGEvent, getValidToken, isGCalEnabled } from '../lib/googleCalendar'
 import ConfirmDeleteModal from '../components/ConfirmDeleteModal'
 
 // ── Constantes ────────────────────────────────────────────────────────────────
@@ -727,6 +727,249 @@ function ClienteSearchSelect({ clientes, value, onSelect, inputCls }) {
   )
 }
 
+// ── ImportarCalendarModal ─────────────────────────────────────────────────────
+const TIPOS_AUD = ['Audiencia', 'Preparación JO', 'Formalización', 'Control de detención', 'Juicio oral', 'Cautelar', 'Otro']
+
+function ImportarCalendarModal({ clientes, onImportar, onCerrar }) {
+  const [cargando, setCargando]       = useState(true)
+  const [eventos, setEventos]         = useState([])
+  const [seleccion, setSeleccion]     = useState({}) // { eventId: { tipo, cliente_id, causa_id, cliente_nombre, causa_rit, tribunal, causa_options } }
+  const [importando, setImportando]   = useState({})
+  const [importados, setImportados]   = useState(new Set())
+  const [error, setError]             = useState(null)
+  const [causasCache, setCausasCache] = useState({}) // { cliente_id: [causa] }
+
+  useEffect(() => {
+    cargarEventos()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  async function cargarEventos() {
+    setCargando(true)
+    setError(null)
+    try {
+      const enabled = await isGCalEnabled(supabase)
+      if (!enabled) { setError('Google Calendar no está conectado. Ve a Configuración para conectarlo.'); setCargando(false); return }
+
+      const token = await getValidToken()
+      const hoy = new Date().toISOString().split('T')[0]
+      const en60 = new Date(Date.now() + 60 * 86400_000).toISOString().split('T')[0]
+      const params = new URLSearchParams({
+        timeMin: `${hoy}T00:00:00-03:00`,
+        timeMax: `${en60}T23:59:59-03:00`,
+        singleEvents: 'true',
+        orderBy: 'startTime',
+        maxResults: '200',
+      })
+      const res  = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const data = await res.json()
+      if (data.error) throw new Error(data.error.message)
+
+      // Obtener google_event_ids ya importados
+      const { data: yaImportados } = await supabase
+        .from('audiencias').select('google_event_id').not('google_event_id', 'is', null)
+      const yaIds = new Set((yaImportados || []).map(a => a.google_event_id))
+
+      const evs = (data.items || [])
+        .filter(e => e.status !== 'cancelled' && !yaIds.has(e.id))
+        .map(e => ({
+          id:          e.id,
+          titulo:      e.summary || '(sin título)',
+          fecha:       (e.start?.dateTime || e.start?.date || '').slice(0, 10),
+          hora:        e.start?.dateTime ? e.start.dateTime.slice(11, 16) : '',
+          descripcion: e.description || '',
+          ubicacion:   e.location || '',
+          htmlLink:    e.htmlLink,
+          allDay:      !e.start?.dateTime,
+        }))
+
+      setEventos(evs)
+      const initSel = {}
+      for (const ev of evs) {
+        initSel[ev.id] = {
+          tipo: 'Audiencia',
+          cliente_id: null,
+          causa_id: null,
+          cliente_nombre: '',
+          causa_rit: '',
+          tribunal: ev.ubicacion.split(',')[0]?.trim() || '',
+          causa_options: [],
+        }
+      }
+      setSeleccion(initSel)
+    } catch (e) {
+      setError(e.message)
+    }
+    setCargando(false)
+  }
+
+  async function cargarCausas(clienteId, eventId) {
+    if (causasCache[clienteId]) {
+      setSeleccion(s => ({ ...s, [eventId]: { ...s[eventId], causa_options: causasCache[clienteId], causa_id: null, causa_rit: '' } }))
+      return
+    }
+    const { data } = await supabase.from('causas').select('id, rit, ruc, cliente_nombre').eq('cliente_id', clienteId).order('rit')
+    const causas = data || []
+    setCausasCache(c => ({ ...c, [clienteId]: causas }))
+    setSeleccion(s => ({ ...s, [eventId]: { ...s[eventId], causa_options: causas, causa_id: null, causa_rit: '' } }))
+  }
+
+  function setSel(eventId, key, val) {
+    setSeleccion(s => ({ ...s, [eventId]: { ...s[eventId], [key]: val } }))
+  }
+
+  async function handleImportar(ev) {
+    const sel = seleccion[ev.id]
+    setImportando(i => ({ ...i, [ev.id]: true }))
+    const payload = {
+      tipo:            sel.tipo,
+      fecha:           ev.fecha,
+      hora:            ev.hora || null,
+      tribunal:        sel.tribunal || null,
+      estado:          'Programada',
+      cliente_nombre:  sel.cliente_nombre || null,
+      causa_rit:       sel.causa_rit      || null,
+      cliente_id:      sel.cliente_id     || null,
+      causa_id:        sel.causa_id       || null,
+      google_event_id: ev.id,
+      notas:           ev.descripcion     || null,
+    }
+    const { data, error: err } = await supabase.from('audiencias').insert([payload]).select().single()
+    if (err) {
+      alert('Error al importar: ' + err.message)
+    } else {
+      setImportados(s => new Set([...s, ev.id]))
+      onImportar(mapRow(data))
+    }
+    setImportando(i => ({ ...i, [ev.id]: false }))
+  }
+
+  const pendientes = eventos.filter(e => !importados.has(e.id))
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onCerrar}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl mx-4 max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+          <div>
+            <p className="text-sm font-semibold text-gray-800">Importar desde Google Calendar</p>
+            <p className="text-xs text-gray-400 mt-0.5">Próximos 60 días · calendario principal</p>
+          </div>
+          <button onClick={onCerrar} className="text-gray-300 hover:text-gray-500"><X size={16}/></button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
+          {cargando && (
+            <div className="flex items-center justify-center py-12 text-gray-300">
+              <Loader2 size={24} className="animate-spin mr-2"/> Cargando eventos…
+            </div>
+          )}
+          {error && <p className="text-sm text-red-600 text-center py-8">{error}</p>}
+          {!cargando && !error && pendientes.length === 0 && (
+            <p className="text-sm text-gray-400 text-center py-10">
+              {eventos.length === 0 ? 'No hay eventos en los próximos 60 días' : 'Todos los eventos ya fueron importados'}
+            </p>
+          )}
+          {!cargando && !error && pendientes.map(ev => {
+            const sel = seleccion[ev.id] || {}
+            const [año, mes, dia] = ev.fecha.split('-')
+            return (
+              <div key={ev.id} className="border border-gray-200 rounded-xl p-4 space-y-3 bg-gray-50/50">
+                {/* Evento */}
+                <div className="flex items-start gap-3">
+                  <div className="flex-shrink-0 w-10 text-center">
+                    <p className="text-[10px] text-gray-400 uppercase">{MESES_CORTO[parseInt(mes)-1]}</p>
+                    <p className="text-lg font-bold text-gray-700 leading-none">{dia}</p>
+                    {ev.hora && <p className="text-[10px] text-[#2570BA] font-medium mt-0.5">{ev.hora}</p>}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-800 leading-tight">{ev.titulo}</p>
+                    {ev.ubicacion && <p className="text-xs text-gray-400 mt-0.5 truncate">{ev.ubicacion}</p>}
+                    {ev.descripcion && <p className="text-xs text-gray-400 mt-0.5 line-clamp-2">{ev.descripcion}</p>}
+                  </div>
+                  <a href={ev.htmlLink} target="_blank" rel="noreferrer" className="text-gray-300 hover:text-[#2570BA] flex-shrink-0">
+                    <ExternalLink size={13}/>
+                  </a>
+                </div>
+
+                {/* Formulario de mapeo */}
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-100">
+                  <div>
+                    <label className="block text-[10px] text-gray-500 mb-1">Tipo</label>
+                    <select value={sel.tipo} onChange={e => setSel(ev.id, 'tipo', e.target.value)}
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 outline-none focus:border-[#2570BA] bg-white">
+                      {TIPOS_AUD.map(t => <option key={t}>{t}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-gray-500 mb-1">Tribunal / lugar</label>
+                    <input value={sel.tribunal} onChange={e => setSel(ev.id, 'tribunal', e.target.value)}
+                      placeholder="Ej: 3° TJOP Santiago"
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 outline-none focus:border-[#2570BA]"/>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-gray-500 mb-1">Cliente</label>
+                    <select
+                      value={sel.cliente_id || ''}
+                      onChange={e => {
+                        const cid = e.target.value || null
+                        const cl  = clientes.find(c => c.id === cid)
+                        setSel(ev.id, 'cliente_id', cid)
+                        setSel(ev.id, 'cliente_nombre', cl?.nombre || '')
+                        setSel(ev.id, 'causa_id', null)
+                        setSel(ev.id, 'causa_rit', '')
+                        if (cid) cargarCausas(cid, ev.id)
+                        else setSeleccion(s => ({ ...s, [ev.id]: { ...s[ev.id], causa_options: [] } }))
+                      }}
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 outline-none focus:border-[#2570BA] bg-white">
+                      <option value="">— Sin vincular —</option>
+                      {clientes.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-gray-500 mb-1">Causa</label>
+                    <select
+                      value={sel.causa_id || ''}
+                      disabled={!sel.cliente_id || (sel.causa_options || []).length === 0}
+                      onChange={e => {
+                        const cid = e.target.value || null
+                        const ca  = (sel.causa_options || []).find(c => c.id === cid)
+                        setSel(ev.id, 'causa_id', cid)
+                        setSel(ev.id, 'causa_rit', ca?.rit || ca?.ruc || '')
+                      }}
+                      className="w-full text-xs border border-gray-200 rounded-lg px-2 py-1.5 outline-none focus:border-[#2570BA] bg-white disabled:opacity-50">
+                      <option value="">— Sin vincular —</option>
+                      {(sel.causa_options || []).map(c => (
+                        <option key={c.id} value={c.id}>{c.rit || c.ruc} · {c.cliente_nombre}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => handleImportar(ev)}
+                  disabled={importando[ev.id]}
+                  className="w-full py-2 text-xs font-medium text-white rounded-lg transition-colors disabled:opacity-50"
+                  style={{ backgroundColor: '#2570BA' }}>
+                  {importando[ev.id] ? 'Importando…' : 'Importar como audiencia'}
+                </button>
+              </div>
+            )
+          })}
+          {importados.size > 0 && (
+            <p className="text-xs text-emerald-600 text-center font-medium">
+              ✓ {importados.size} evento{importados.size > 1 ? 's' : ''} importado{importados.size > 1 ? 's' : ''}
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── FormAudiencia ─────────────────────────────────────────────────────────────
 const FORM_VACIO = {
   tipo: '', fecha: '', hora: '', tribunal: '', sala: '',
@@ -999,6 +1242,7 @@ export default function Audiencias() {
   const [filtroEstado,     setFiltroEstado]     = useState(_ps.filtroEstado ?? 'Todas')
   const [filtroFecha,      setFiltroFecha]      = useState(_ps.filtroFecha ?? 'Todas')
   const [deleteTarget,     setDeleteTarget]     = useState(null)
+  const [modalImportar,    setModalImportar]    = useState(false)
 
   // ── Fetch audiencias ──
   const fetchAudiencias = useCallback(async () => {
@@ -1178,13 +1422,22 @@ export default function Audiencias() {
             {cargando ? 'Cargando...' : `${audiencias.length} audiencias registradas`}
           </p>
         </div>
-        <button
-          onClick={() => setMostrarForm(true)}
-          className="inline-flex items-center gap-2 bg-[#2570BA] text-white text-sm font-medium px-4 py-2.5 rounded-xl hover:bg-[#2570BA]/90 transition-colors"
-        >
-          <Plus size={15} />
-          Nueva audiencia
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setModalImportar(true)}
+            className="inline-flex items-center gap-2 border border-gray-200 text-gray-600 text-sm font-medium px-4 py-2.5 rounded-xl hover:bg-gray-50 transition-colors"
+          >
+            <Calendar size={14} />
+            Importar desde Calendar
+          </button>
+          <button
+            onClick={() => setMostrarForm(true)}
+            className="inline-flex items-center gap-2 bg-[#2570BA] text-white text-sm font-medium px-4 py-2.5 rounded-xl hover:bg-[#2570BA]/90 transition-colors"
+          >
+            <Plus size={15} />
+            Nueva audiencia
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-8 py-6 space-y-5 fab-clear">
@@ -1320,6 +1573,17 @@ export default function Audiencias() {
         onConfirm={handleDelete}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      {/* Modal importar desde Calendar */}
+      {modalImportar && (
+        <ImportarCalendarModal
+          clientes={clientesActivos}
+          onImportar={aud => {
+            setAudiencias(prev => [aud, ...prev])
+          }}
+          onCerrar={() => setModalImportar(false)}
+        />
+      )}
     </div>
   )
 }
