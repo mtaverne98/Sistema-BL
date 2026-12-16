@@ -246,11 +246,16 @@ export default function Pendientes({ causaId: causaIdProp, causaFija, mostrarEnc
   async function handleAdd() {
     const texto = input.trim()
     if (!texto) return
-    setInput('')
-    const { data } = await supabase.from('pendientes')
+    const { data, error } = await supabase.from('pendientes')
       .insert([{ descripcion: texto, tipo: 'Gestión', asignada: 'MT', listo: false }])
-      .select().single()
-    if (data) setItems(prev => [data, ...prev])
+      .select()
+    if (error) {
+      console.error('[pendientes] insert:', error)
+      alert('Error al guardar: ' + error.message)
+      return
+    }
+    setInput('')
+    if (data?.[0]) setItems(prev => [data[0], ...prev])
     inputRef.current?.focus()
   }
 
