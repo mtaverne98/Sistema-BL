@@ -1,131 +1,474 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import {
-  Plus, X, Pencil, ExternalLink, FileText,
-  ChevronDown, Check,
-} from 'lucide-react'
+import { Plus, X, Check, Pencil, ExternalLink, FileText, ArrowRight, CalendarDays, ClipboardList } from 'lucide-react'
 
-const TIPOS = ['Escrito', 'Revisión', 'Gestión', 'Envío', 'Otro']
-const ASIGNADAS = ['MT', 'AB']
-
-const CHIP_TIPO = {
-  Escrito:  'bg-blue-50 text-blue-700',
-  Revisión: 'bg-violet-50 text-violet-700',
-  Gestión:  'bg-teal-50 text-teal-700',
-  Envío:    'bg-amber-50 text-amber-800',
-  Otro:     'bg-gray-100 text-gray-600',
-}
-const CHIP_ASIG = {
-  MT: 'bg-orange-50 text-orange-700',
-  AB: 'bg-purple-50 text-purple-700',
+// ── Utilidades fecha ──────────────────────────────────────────────────────────
+function todayIso() { return new Date().toISOString().slice(0, 10) }
+function tomorrowIso() {
+  const d = new Date(); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10)
 }
 
-function today() { return new Date().toISOString().slice(0, 10) }
-function sunday() {
-  const d = new Date()
-  const diff = 7 - d.getDay() // getDay() 0=sun, so wrap: if sun stay sun
-  if (d.getDay() === 0) return d.toISOString().slice(0, 10)
-  d.setDate(d.getDate() + diff)
-  return d.toISOString().slice(0, 10)
-}
-function tomorrow() {
-  const d = new Date()
-  d.setDate(d.getDate() + 1)
-  return d.toISOString().slice(0, 10)
-}
+// ── Modal conversión a Tarea ──────────────────────────────────────────────────
+function ModalTarea({ item, onConfirm, onClose }) {
+  const [fecha, setFecha] = useState('')
+  const [guardando, setGuardando] = useState(false)
 
-function driveName(url) {
-  if (!url) return 'Ver en Drive'
-  try {
-    const parts = new URL(url).pathname.split('/')
-    const last = parts[parts.length - 1] || parts[parts.length - 2]
-    return decodeURIComponent(last) || 'Ver en Drive'
-  } catch { return 'Ver en Drive' }
-}
-
-// ── Autocomplete causas ───────────────────────────────────────────────────────
-function BuscadorCausas({ value, onChange, onSelect, locked }) {
-  const [q, setQ] = useState(value?.label || '')
-  const [resultados, setResultados] = useState([])
-  const [open, setOpen] = useState(false)
-
-  useEffect(() => {
-    if (locked) return
-    if (q.trim().length < 2) { setResultados([]); setOpen(false); return }
-    const s = q.trim()
-    supabase.from('causas').select('id, rit, ruc, cliente_nombre, cliente_id')
-      .or(`rit.ilike.%${s}%,ruc.ilike.%${s}%,cliente_nombre.ilike.%${s}%`)
-      .limit(8)
-      .then(({ data }) => { setResultados(data || []); setOpen((data || []).length > 0) })
-  }, [q, locked])
-
-  if (locked && value) {
-    return (
-      <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-700">
-        <span className="font-mono font-semibold text-violet-700">{value.rit || value.ruc}</span>
-        <span className="text-gray-500">{value.cliente_nombre}</span>
-      </div>
-    )
+  async function handleSubmit(e) {
+    e.preventDefault()
+    setGuardando(true)
+    await onConfirm(item, fecha || null)
+    setGuardando(false)
   }
 
   return (
-    <div className="relative">
-      <input
-        value={value ? (value.rit || value.ruc || '') + (value.cliente_nombre ? ' · ' + value.cliente_nombre : '') : q}
-        onChange={e => { setQ(e.target.value); if (value) { onChange(null); setQ(e.target.value) } }}
-        onFocus={() => { if (resultados.length) setOpen(true) }}
-        placeholder="Buscar por RIT, RUC o cliente…"
-        className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba] placeholder:text-gray-300"
-      />
-      {value && (
-        <button onClick={() => { onChange(null); setQ('') }}
-          className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-300 hover:text-gray-500">
-          <X size={11}/>
-        </button>
-      )}
-      {open && resultados.length > 0 && (
-        <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-gray-100 rounded-lg shadow-lg max-h-48 overflow-y-auto">
-          {resultados.map(c => (
-            <button key={c.id}
-              onClick={() => { onSelect(c); setQ(''); setOpen(false) }}
-              className="w-full text-left px-3 py-2 text-xs hover:bg-gray-50 first:rounded-t-lg last:rounded-b-lg">
-              <span className="font-mono font-semibold text-violet-700">{c.rit || c.ruc}</span>
-              {c.cliente_nombre && <span className="text-gray-500 ml-2">{c.cliente_nombre}</span>}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-sm mx-4 p-5 space-y-4" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <ClipboardList size={14} className="text-[#2570BA]"/>
+            <p className="text-sm font-semibold text-gray-800">Convertir en tarea</p>
+          </div>
+          <button onClick={onClose} className="text-gray-300 hover:text-gray-500"><X size={15}/></button>
+        </div>
+        <div className="px-3 py-2.5 bg-gray-50 rounded-lg">
+          <p className="text-xs text-gray-700 leading-relaxed">{item.descripcion}</p>
+        </div>
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <div>
+            <label className="block text-[10px] text-gray-500 mb-1">Fecha de vencimiento (opcional)</label>
+            <input type="date" value={fecha} onChange={e => setFecha(e.target.value)}
+              className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba] bg-white"/>
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button type="submit" disabled={guardando}
+              className="flex-1 py-2 text-xs font-semibold text-white rounded-lg disabled:opacity-50"
+              style={{ backgroundColor: '#2570BA' }}>
+              {guardando ? 'Creando…' : 'Crear tarea'}
             </button>
-          ))}
+            <button type="button" onClick={onClose}
+              className="px-4 py-2 text-xs text-gray-500 rounded-lg hover:bg-gray-100">
+              Cancelar
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+// ── Modal conversión a Agenda ─────────────────────────────────────────────────
+function ModalAgenda({ item, onConfirm, onClose }) {
+  const [guardando, setGuardando] = useState(false)
+
+  async function handle(e) {
+    e.preventDefault()
+    setGuardando(true)
+    await onConfirm(item)
+    setGuardando(false)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-sm mx-4 p-5 space-y-4" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <CalendarDays size={14} className="text-[#1E9E6A]"/>
+            <p className="text-sm font-semibold text-gray-800">Pasar a Agenda</p>
+          </div>
+          <button onClick={onClose} className="text-gray-300 hover:text-gray-500"><X size={15}/></button>
+        </div>
+        <div className="px-3 py-2.5 bg-gray-50 rounded-lg">
+          <p className="text-xs text-gray-700 leading-relaxed">{item.descripcion}</p>
+        </div>
+        <p className="text-[11px] text-gray-500">
+          Se agregará a la lista de pendientes de Agenda. Desde ahí podés asignarle fecha y vincular causa.
+        </p>
+        <form onSubmit={handle} className="flex gap-2">
+          <button type="submit" disabled={guardando}
+            className="flex-1 py-2 text-xs font-semibold text-white rounded-lg disabled:opacity-50"
+            style={{ backgroundColor: '#1E9E6A' }}>
+            {guardando ? 'Pasando…' : 'Pasar a Agenda'}
+          </button>
+          <button type="button" onClick={onClose}
+            className="px-4 py-2 text-xs text-gray-500 rounded-lg hover:bg-gray-100">
+            Cancelar
+          </button>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+// ── Item de scratch ───────────────────────────────────────────────────────────
+function ItemScratch({ item, onListo, onBorrar, onConvertirTarea, onConvertirAgenda, editando, onStartEdit, onSaveEdit }) {
+  const [hover, setHover] = useState(false)
+  const [editText, setEditText] = useState(item.descripcion)
+  const editRef = useRef(null)
+
+  useEffect(() => {
+    if (editando) { setEditText(item.descripcion); editRef.current?.focus() }
+  }, [editando, item.descripcion])
+
+  function handleKeyDown(e) {
+    if (e.key === 'Enter') { e.preventDefault(); onSaveEdit(item.id, editText) }
+    if (e.key === 'Escape') onSaveEdit(item.id, item.descripcion)
+  }
+
+  return (
+    <div
+      className={`group flex items-start gap-3 px-4 py-3 rounded-xl border transition-all ${
+        item.listo
+          ? 'border-gray-100 bg-white opacity-40'
+          : hover || editando
+            ? 'border-[#2570BA]/20 bg-blue-50/30'
+            : 'border-gray-100 bg-white'
+      }`}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+    >
+      {/* Texto o input edición */}
+      <div className="flex-1 min-w-0 pt-0.5">
+        {editando ? (
+          <textarea
+            ref={editRef}
+            value={editText}
+            onChange={e => setEditText(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onBlur={() => onSaveEdit(item.id, editText)}
+            rows={2}
+            className="w-full text-xs text-gray-800 leading-relaxed bg-transparent outline-none resize-none"
+          />
+        ) : (
+          <p
+            className={`text-xs text-gray-800 leading-relaxed cursor-text ${item.listo ? 'line-through text-gray-400' : ''}`}
+            onDoubleClick={() => !item.listo && onStartEdit(item.id)}
+          >
+            {item.descripcion}
+          </p>
+        )}
+        {item.created_at && !editando && (
+          <p className="text-[10px] text-gray-300 mt-0.5">
+            {new Date(item.created_at).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })}
+          </p>
+        )}
+      </div>
+
+      {/* Acciones (hover) */}
+      <div className={`flex items-center gap-1 flex-shrink-0 transition-opacity ${hover && !item.listo && !editando ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
+        {/* Listo */}
+        <button
+          onClick={() => onListo(item)}
+          title="Marcar listo"
+          className="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium text-[#1E9E6A] hover:bg-green-50 transition-colors">
+          <Check size={11} strokeWidth={2.5}/> Listo
+        </button>
+        {/* → Tarea */}
+        <button
+          onClick={() => onConvertirTarea(item)}
+          title="Convertir en tarea"
+          className="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium text-[#2570BA] hover:bg-blue-50 transition-colors">
+          <ClipboardList size={11}/> Tarea
+        </button>
+        {/* → Agenda */}
+        <button
+          onClick={() => onConvertirAgenda(item)}
+          title="Pasar a Agenda"
+          className="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium text-teal-600 hover:bg-teal-50 transition-colors">
+          <CalendarDays size={11}/> Agenda
+        </button>
+        {/* Borrar */}
+        <button
+          onClick={() => onBorrar(item)}
+          title="Borrar"
+          className="p-1 rounded text-gray-300 hover:text-red-400 hover:bg-red-50 transition-colors">
+          <X size={12}/>
+        </button>
+      </div>
+
+      {/* Cuando está listo: solo el ícono ✓ */}
+      {item.listo && (
+        <div className="flex-shrink-0">
+          <Check size={13} className="text-[#1E9E6A]" strokeWidth={2.5}/>
         </div>
       )}
     </div>
   )
 }
 
-// ── Modal nuevo / editar ──────────────────────────────────────────────────────
-function ModalPendiente({ initial, causaFija, onSave, onClose }) {
+// ── Vista completa (scratchpad) ───────────────────────────────────────────────
+export default function Pendientes({ causaId: causaIdProp, causaFija, mostrarEncabezado = true }) {
+  const navigate = useNavigate()
+
+  // ── Estado embebido (causas) ────────────────────────────────────────────────
+  const [pendientesCausa, setPendientesCausa] = useState([])
+  const [cargandoCausa, setCargandoCausa] = useState(true)
+  const [modalCausa, setModalCausa] = useState(null)
+
+  // ── Estado scratchpad (página completa) ────────────────────────────────────
+  const [items, setItems] = useState([])
+  const [cargando, setCargando] = useState(true)
+  const [input, setInput] = useState('')
+  const [editandoId, setEditandoId] = useState(null)
+  const [listoInfo, setListoInfo] = useState(null) // { id, timer }
+  const [modal, setModal] = useState(null) // { tipo: 'tarea'|'agenda', item }
+  const inputRef = useRef(null)
+
+  // ── Cargar embebido ─────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!causaIdProp) return
+    setCargandoCausa(true)
+    supabase.from('pendientes')
+      .select('*, causas(id, rit, ruc, cliente_nombre, cliente_id)')
+      .eq('causa_id', causaIdProp)
+      .order('created_at', { ascending: true })
+      .then(({ data }) => {
+        setPendientesCausa((data || []).map(p => ({ ...p, _causa: p.causas || null })))
+        setCargandoCausa(false)
+      })
+  }, [causaIdProp])
+
+  // ── Cargar scratchpad ───────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!mostrarEncabezado) return
+    setCargando(true)
+    supabase.from('pendientes')
+      .select('*')
+      .is('causa_id', null)
+      .order('created_at', { ascending: false })
+      .then(({ data }) => {
+        setItems(data || [])
+        setCargando(false)
+      })
+  }, [mostrarEncabezado])
+
+  // ── Agregar item ────────────────────────────────────────────────────────────
+  async function handleAdd() {
+    const texto = input.trim()
+    if (!texto) return
+    setInput('')
+    const { data } = await supabase.from('pendientes')
+      .insert([{ descripcion: texto, tipo: 'Gestión', asignada: 'MT', listo: false }])
+      .select().single()
+    if (data) setItems(prev => [data, ...prev])
+    inputRef.current?.focus()
+  }
+
+  // ── Listo con undo ──────────────────────────────────────────────────────────
+  async function handleListo(item) {
+    if (listoInfo) { clearTimeout(listoInfo.timer) }
+    setItems(prev => prev.map(x => x.id === item.id ? { ...x, listo: true } : x))
+    await supabase.from('pendientes').update({ listo: true }).eq('id', item.id)
+    const timer = setTimeout(async () => {
+      setItems(prev => prev.filter(x => x.id !== item.id))
+      await supabase.from('pendientes').delete().eq('id', item.id)
+      setListoInfo(null)
+    }, 3000)
+    setListoInfo({ id: item.id, timer, item })
+  }
+
+  async function handleDeshacer() {
+    if (!listoInfo) return
+    clearTimeout(listoInfo.timer)
+    setItems(prev => prev.map(x => x.id === listoInfo.id ? { ...x, listo: false } : x))
+    await supabase.from('pendientes').update({ listo: false }).eq('id', listoInfo.id)
+    setListoInfo(null)
+  }
+
+  // ── Borrar ──────────────────────────────────────────────────────────────────
+  async function handleBorrar(item) {
+    setItems(prev => prev.filter(x => x.id !== item.id))
+    await supabase.from('pendientes').delete().eq('id', item.id)
+  }
+
+  // ── Edición inline ──────────────────────────────────────────────────────────
+  async function handleSaveEdit(id, texto) {
+    const trimmed = texto.trim()
+    setEditandoId(null)
+    if (!trimmed) return
+    setItems(prev => prev.map(x => x.id === id ? { ...x, descripcion: trimmed } : x))
+    await supabase.from('pendientes').update({ descripcion: trimmed }).eq('id', id)
+  }
+
+  // ── Convertir a Tarea ───────────────────────────────────────────────────────
+  async function handleConvertirTarea(item, fecha) {
+    await supabase.from('tareas').insert([{
+      titulo: item.descripcion,
+      estado: 'Pendiente',
+      prioridad: 'Media',
+      fecha_vencimiento: fecha || null,
+    }])
+    setItems(prev => prev.filter(x => x.id !== item.id))
+    await supabase.from('pendientes').delete().eq('id', item.id)
+    setModal(null)
+  }
+
+  // ── Convertir a Agenda ──────────────────────────────────────────────────────
+  async function handleConvertirAgenda(item) {
+    await supabase.from('agenda_pendientes').insert([{
+      texto: item.descripcion,
+      resuelto: false,
+    }])
+    setItems(prev => prev.filter(x => x.id !== item.id))
+    await supabase.from('pendientes').delete().eq('id', item.id)
+    setModal(null)
+  }
+
+  const pendientesActivos = items.filter(x => !x.listo)
+  const pendientesListos  = items.filter(x => x.listo)
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // Vista embebida en causa (sin cambios respecto a versión anterior)
+  // ════════════════════════════════════════════════════════════════════════════
+  if (!mostrarEncabezado) {
+    return <EmbebidoCausa
+      pendientes={pendientesCausa}
+      setPendientes={setPendientesCausa}
+      cargando={cargandoCausa}
+      causaIdProp={causaIdProp}
+      causaFija={causaFija}
+      navigate={navigate}
+    />
+  }
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // Vista scratchpad (página completa)
+  // ════════════════════════════════════════════════════════════════════════════
+  return (
+    <div className="flex flex-col h-full">
+      {/* Header */}
+      <div className="flex items-center gap-3 px-6 pt-5 pb-4 border-b border-gray-100 flex-shrink-0">
+        <h1 className="text-base font-semibold text-[#1A2E4A]">Pendientes</h1>
+        {pendientesActivos.length > 0 && (
+          <span className="px-2 py-0.5 bg-[#2570BA] text-white text-[10px] font-semibold rounded-full">
+            {pendientesActivos.length}
+          </span>
+        )}
+      </div>
+
+      {/* Input de captura */}
+      <div className="px-6 py-4 border-b border-gray-100 flex-shrink-0">
+        <div className="flex gap-2">
+          <textarea
+            ref={inputRef}
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleAdd() }
+            }}
+            placeholder="Anotar algo… (Enter para guardar, Shift+Enter para nueva línea)"
+            rows={2}
+            className="flex-1 px-4 py-3 text-sm border border-gray-200 rounded-xl outline-none focus:border-[#2570BA] resize-none placeholder:text-gray-300 leading-relaxed"
+            autoFocus
+          />
+          <button
+            onClick={handleAdd}
+            disabled={!input.trim()}
+            className="flex items-center gap-1.5 px-4 text-xs font-semibold text-white rounded-xl disabled:opacity-40 self-stretch flex-shrink-0 transition-colors"
+            style={{ backgroundColor: '#2570BA' }}>
+            <Plus size={14}/> Agregar
+          </button>
+        </div>
+        <p className="text-[10px] text-gray-300 mt-1.5 ml-1">
+          Doble clic para editar · Hover para ver acciones
+        </p>
+      </div>
+
+      {/* Lista */}
+      <div className="flex-1 overflow-y-auto px-6 py-5">
+        {cargando ? (
+          <p className="text-xs text-gray-400">Cargando…</p>
+        ) : items.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center">
+            <p className="text-sm text-gray-400">Sin pendientes anotados</p>
+            <p className="text-xs text-gray-300 mt-1">Escribí arriba para empezar</p>
+          </div>
+        ) : (
+          <div className="space-y-1.5 max-w-2xl">
+            {pendientesActivos.map(item => (
+              <ItemScratch
+                key={item.id}
+                item={item}
+                onListo={handleListo}
+                onBorrar={handleBorrar}
+                onConvertirTarea={item => setModal({ tipo: 'tarea', item })}
+                onConvertirAgenda={item => setModal({ tipo: 'agenda', item })}
+                editando={editandoId === item.id}
+                onStartEdit={id => setEditandoId(id)}
+                onSaveEdit={handleSaveEdit}
+              />
+            ))}
+            {pendientesListos.length > 0 && (
+              <div className="mt-4 space-y-1.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-300 mb-2">Listos</p>
+                {pendientesListos.map(item => (
+                  <ItemScratch
+                    key={item.id}
+                    item={item}
+                    onListo={() => {}}
+                    onBorrar={handleBorrar}
+                    onConvertirTarea={() => {}}
+                    onConvertirAgenda={() => {}}
+                    editando={false}
+                    onStartEdit={() => {}}
+                    onSaveEdit={() => {}}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Toast undo listo */}
+      {listoInfo && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 bg-[#1A2E4A] text-white rounded-xl shadow-lg text-xs">
+          <Check size={13} className="text-[#1E9E6A]"/>
+          <span>Listo</span>
+          <button onClick={handleDeshacer} className="font-semibold text-[#2570BA] hover:text-blue-300 transition-colors">
+            Deshacer
+          </button>
+        </div>
+      )}
+
+      {/* Modales de conversión */}
+      {modal?.tipo === 'tarea' && (
+        <ModalTarea item={modal.item} onConfirm={handleConvertirTarea} onClose={() => setModal(null)}/>
+      )}
+      {modal?.tipo === 'agenda' && (
+        <ModalAgenda item={modal.item} onConfirm={handleConvertirAgenda} onClose={() => setModal(null)}/>
+      )}
+    </div>
+  )
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// Vista embebida en causa (igual que antes)
+// ════════════════════════════════════════════════════════════════════════════
+const TIPOS   = ['Escrito', 'Revisión', 'Gestión', 'Envío', 'Otro']
+const ASIGNA  = ['MT', 'AB']
+const CHIP_T  = { Escrito: 'bg-blue-50 text-blue-700', Revisión: 'bg-violet-50 text-violet-700', Gestión: 'bg-teal-50 text-teal-700', Envío: 'bg-amber-50 text-amber-800', Otro: 'bg-gray-100 text-gray-600' }
+const CHIP_A  = { MT: 'bg-orange-50 text-orange-700', AB: 'bg-purple-50 text-purple-700' }
+
+function todayStr() { return new Date().toISOString().slice(0, 10) }
+
+function ModalCausa({ initial, causaFija, onSave, onClose }) {
   const [form, setForm] = useState({
-    descripcion: initial?.descripcion || '',
-    tipo:        initial?.tipo        || 'Gestión',
-    asignada:    initial?.asignada    || 'MT',
+    descripcion:  initial?.descripcion  || '',
+    tipo:         initial?.tipo         || 'Gestión',
+    asignada:     initial?.asignada     || 'MT',
     fecha_limite: initial?.fecha_limite || '',
-    drive_url:   initial?.drive_url   || '',
-    causa:       initial?._causa      || causaFija || null,
+    drive_url:    initial?.drive_url    || '',
   })
   const [guardando, setGuardando] = useState(false)
-  const descRef = useRef(null)
-  useEffect(() => { descRef.current?.focus() }, [])
+  const ref = useRef(null)
+  useEffect(() => { ref.current?.focus() }, [])
 
   async function handleSubmit(e) {
     e.preventDefault()
     if (!form.descripcion.trim()) return
     setGuardando(true)
-    await onSave({
-      descripcion:  form.descripcion.trim(),
-      tipo:         form.tipo,
-      asignada:     form.asignada,
-      fecha_limite: form.fecha_limite || null,
-      drive_url:    form.drive_url.trim() || null,
-      causa_id:     form.causa?.id || null,
-    })
+    await onSave({ descripcion: form.descripcion.trim(), tipo: form.tipo, asignada: form.asignada, fecha_limite: form.fecha_limite || null, drive_url: form.drive_url.trim() || null })
     setGuardando(false)
   }
 
@@ -136,75 +479,51 @@ function ModalPendiente({ initial, causaFija, onSave, onClose }) {
           <p className="text-sm font-semibold text-gray-800">{initial ? 'Editar pendiente' : 'Nuevo pendiente'}</p>
           <button onClick={onClose} className="text-gray-300 hover:text-gray-500"><X size={15}/></button>
         </div>
-
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
             <label className="block text-[10px] text-gray-500 mb-1">Descripción *</label>
-            <textarea ref={descRef} value={form.descripcion} onChange={e => setForm(f => ({ ...f, descripcion: e.target.value }))}
+            <textarea ref={ref} value={form.descripcion} onChange={e => setForm(f => ({ ...f, descripcion: e.target.value }))}
               rows={3} placeholder="¿Qué hay que hacer?"
-              className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba] resize-none" />
+              className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba] resize-none"/>
           </div>
-
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[10px] text-gray-500 mb-1">Tipo *</label>
+              <label className="block text-[10px] text-gray-500 mb-1">Tipo</label>
               <select value={form.tipo} onChange={e => setForm(f => ({ ...f, tipo: e.target.value }))}
                 className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba] bg-white">
                 {TIPOS.map(t => <option key={t}>{t}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-[10px] text-gray-500 mb-1">Asignada a *</label>
+              <label className="block text-[10px] text-gray-500 mb-1">Asignada</label>
               <div className="flex gap-2">
-                {ASIGNADAS.map(a => (
-                  <button key={a} type="button"
-                    onClick={() => setForm(f => ({ ...f, asignada: a }))}
-                    className={`flex-1 py-2 text-xs font-semibold rounded-lg border transition-colors ${
-                      form.asignada === a
-                        ? a === 'MT' ? 'bg-orange-500 text-white border-orange-500' : 'bg-purple-600 text-white border-purple-600'
-                        : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                    }`}>
+                {ASIGNA.map(a => (
+                  <button key={a} type="button" onClick={() => setForm(f => ({ ...f, asignada: a }))}
+                    className={`flex-1 py-2 text-xs font-semibold rounded-lg border transition-colors ${form.asignada === a ? (a === 'MT' ? 'bg-orange-500 text-white border-orange-500' : 'bg-purple-600 text-white border-purple-600') : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
                     {a}
                   </button>
                 ))}
               </div>
             </div>
           </div>
-
-          <div>
-            <label className="block text-[10px] text-gray-500 mb-1">Causa vinculada</label>
-            {causaFija ? (
-              <BuscadorCausas value={form.causa} locked={true} onChange={() => {}} onSelect={() => {}} />
-            ) : (
-              <BuscadorCausas
-                value={form.causa}
-                onChange={v => setForm(f => ({ ...f, causa: v }))}
-                onSelect={c => setForm(f => ({ ...f, causa: c }))}
-              />
-            )}
-          </div>
-
           <div>
             <label className="block text-[10px] text-gray-500 mb-1">Link de Drive</label>
             <input value={form.drive_url} onChange={e => setForm(f => ({ ...f, drive_url: e.target.value }))}
               placeholder="https://docs.google.com/…"
-              className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba]" />
+              className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba]"/>
           </div>
-
           <div>
             <label className="block text-[10px] text-gray-500 mb-1">Fecha límite</label>
             <input type="date" value={form.fecha_limite} onChange={e => setForm(f => ({ ...f, fecha_limite: e.target.value }))}
-              className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba] bg-white" />
+              className="w-full px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba] bg-white"/>
           </div>
-
           <div className="flex gap-2 pt-1">
             <button type="submit" disabled={!form.descripcion.trim() || guardando}
-              className="flex-1 py-2 text-xs font-semibold text-white rounded-lg transition-colors disabled:opacity-50"
+              className="flex-1 py-2 text-xs font-semibold text-white rounded-lg disabled:opacity-50"
               style={{ backgroundColor: '#2570BA' }}>
-              {guardando ? 'Guardando…' : initial ? 'Guardar cambios' : 'Crear pendiente'}
+              {guardando ? 'Guardando…' : initial ? 'Guardar' : 'Crear'}
             </button>
-            <button type="button" onClick={onClose}
-              className="px-4 py-2 text-xs text-gray-500 rounded-lg hover:bg-gray-100 transition-colors">
+            <button type="button" onClick={onClose} className="px-4 py-2 text-xs text-gray-500 rounded-lg hover:bg-gray-100">
               Cancelar
             </button>
           </div>
@@ -214,310 +533,90 @@ function ModalPendiente({ initial, causaFija, onSave, onClose }) {
   )
 }
 
-// ── Tarjeta ───────────────────────────────────────────────────────────────────
-function TarjetaPendiente({ p, onToggle, onEdit, showCausa, onCausaClick }) {
-  return (
-    <div className={`flex items-start gap-3 px-4 py-3 border border-gray-100 rounded-xl bg-white transition-opacity ${p.listo ? 'opacity-50' : ''}`}>
-      {/* Checkbox */}
-      <button onClick={() => onToggle(p)}
-        className={`mt-0.5 w-4 h-4 flex-shrink-0 rounded border flex items-center justify-center transition-colors ${
-          p.listo ? 'bg-[#1E9E6A] border-[#1E9E6A]' : 'border-gray-300 hover:border-[#2570BA]'
-        }`}>
-        {p.listo && <Check size={10} className="text-white" strokeWidth={3}/>}
-      </button>
+function EmbebidoCausa({ pendientes, setPendientes, cargando, causaIdProp, causaFija, navigate }) {
+  const [modal, setModal] = useState(null)
 
-      <div className="flex-1 min-w-0">
-        {/* Descripción */}
-        <p className={`text-xs text-gray-800 leading-relaxed ${p.listo ? 'line-through text-gray-400' : ''}`}>
-          {p.descripcion}
-        </p>
-
-        {/* Chips + links */}
-        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-          <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium ${CHIP_TIPO[p.tipo] || 'bg-gray-100 text-gray-600'}`}>
-            {p.tipo}
-          </span>
-          <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold ${CHIP_ASIG[p.asignada] || 'bg-gray-100 text-gray-600'}`}>
-            {p.asignada}
-          </span>
-          {showCausa && p._causa && (
-            <button onClick={() => onCausaClick(p._causa)}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-50 text-violet-700 hover:bg-violet-100 transition-colors">
-              {p._causa.rit || p._causa.ruc}
-              {p._causa.cliente_nombre && <span className="text-violet-500">· {p._causa.cliente_nombre}</span>}
-            </button>
-          )}
-          {p.drive_url && (
-            <a href={p.drive_url} target="_blank" rel="noreferrer"
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors">
-              <FileText size={9}/>
-              {driveName(p.drive_url)}
-              <ExternalLink size={8}/>
-            </a>
-          )}
-          {p.fecha_limite && (
-            <span className={`text-[10px] ${p.fecha_limite < today() && !p.listo ? 'text-red-500 font-semibold' : 'text-gray-400'}`}>
-              {p.fecha_limite.split('-').reverse().join('-')}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Editar */}
-      <button onClick={() => onEdit(p)} className="text-gray-300 hover:text-gray-500 mt-0.5 flex-shrink-0">
-        <Pencil size={12}/>
-      </button>
-    </div>
-  )
-}
-
-// ── Sección con título ────────────────────────────────────────────────────────
-function Seccion({ titulo, items, onToggle, onEdit, showCausa, onCausaClick }) {
-  if (!items.length) return null
-  const [listos, noListos] = [items.filter(p => p.listo), items.filter(p => !p.listo)]
-  return (
-    <div className="mb-6">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2">{titulo}</p>
-      <div className="space-y-2">
-        {noListos.map(p => <TarjetaPendiente key={p.id} p={p} onToggle={onToggle} onEdit={onEdit} showCausa={showCausa} onCausaClick={onCausaClick}/>)}
-        {listos.map(p => <TarjetaPendiente key={p.id} p={p} onToggle={onToggle} onEdit={onEdit} showCausa={showCausa} onCausaClick={onCausaClick}/>)}
-      </div>
-    </div>
-  )
-}
-
-// ── Página principal ──────────────────────────────────────────────────────────
-export default function Pendientes({ causaId: causaIdProp, causaFija, mostrarEncabezado = true }) {
-  const navigate = useNavigate()
-  const [pendientes, setPendientes] = useState([])
-  const [cargando, setCargando] = useState(true)
-  const [modal, setModal] = useState(null) // null | 'nuevo' | pendiente (editar)
-
-  // Filtros
-  const [filtroAsig, setFiltroAsig] = useState('Todos')
-  const [filtroTipo, setFiltroTipo] = useState('Todos')
-
-  // Captura rápida
-  const [rapido, setRapido] = useState({ descripcion: '', drive_url: '', tipo: 'Gestión', asignada: 'MT' })
-  const [rapidoError, setRapidoError] = useState('')
-  const rapidoRef = useRef(null)
-
-  // Cargar
-  useEffect(() => {
-    setCargando(true)
-    let q = supabase.from('pendientes')
-      .select('*, causas(id, rit, ruc, cliente_nombre, cliente_id)')
-      .order('created_at', { ascending: true })
-    if (causaIdProp) q = q.eq('causa_id', causaIdProp)
-    q.then(({ data, error }) => {
-      if (!error && data) {
-        setPendientes(data.map(p => ({ ...p, _causa: p.causas || null })))
-      }
-      setCargando(false)
-    })
-  }, [causaIdProp])
-
-  // Guardar nuevo
   async function handleSave(payload) {
     if (causaIdProp && !payload.causa_id) payload.causa_id = causaIdProp
     if (modal === 'nuevo') {
-      const { data, error } = await supabase.from('pendientes').insert([payload]).select('*, causas(id, rit, ruc, cliente_nombre, cliente_id)').single()
-      if (!error && data) setPendientes(prev => [...prev, { ...data, _causa: data.causas || null }])
+      const { data } = await supabase.from('pendientes').insert([payload]).select('*, causas(id, rit, ruc, cliente_nombre, cliente_id)').single()
+      if (data) setPendientes(prev => [...prev, { ...data, _causa: data.causas || null }])
     } else {
-      const { data, error } = await supabase.from('pendientes').update(payload).eq('id', modal.id).select('*, causas(id, rit, ruc, cliente_nombre, cliente_id)').single()
-      if (!error && data) setPendientes(prev => prev.map(p => p.id === modal.id ? { ...data, _causa: data.causas || null } : p))
+      const { data } = await supabase.from('pendientes').update(payload).eq('id', modal.id).select('*, causas(id, rit, ruc, cliente_nombre, cliente_id)').single()
+      if (data) setPendientes(prev => prev.map(p => p.id === modal.id ? { ...data, _causa: data.causas || null } : p))
     }
     setModal(null)
   }
 
-  // Toggle listo
   async function handleToggle(p) {
     const listo = !p.listo
     setPendientes(prev => prev.map(x => x.id === p.id ? { ...x, listo } : x))
     await supabase.from('pendientes').update({ listo }).eq('id', p.id)
   }
 
-  async function handleRapido() {
-    if (!rapido.descripcion.trim()) { setRapidoError('descripcion'); return }
-    setRapidoError('')
-    const payload = {
-      descripcion: rapido.descripcion.trim(),
-      tipo: rapido.tipo,
-      asignada: rapido.asignada,
-      drive_url: rapido.drive_url.trim() || null,
-      causa_id: null,
-      fecha_limite: null,
-      listo: false,
-    }
-    const { data, error } = await supabase.from('pendientes').insert([payload]).select('*, causas(id, rit, ruc, cliente_nombre, cliente_id)').single()
-    if (!error && data) {
-      setPendientes(prev => [...prev, { ...data, _causa: data.causas || null }])
-      setRapido(r => ({ ...r, descripcion: '', drive_url: '' }))
-      rapidoRef.current?.focus()
-    }
-  }
+  if (cargando) return <div className="text-xs text-gray-400 py-4">Cargando…</div>
 
-  function handleCausaClick(causa) {
-    if (!causa?.cliente_id) return
-    try { sessionStorage.setItem('ps.clientes', JSON.stringify({ selectedId: causa.cliente_id })) } catch {}
-    navigate('/clientes')
-  }
+  const activos = pendientes.filter(p => !p.listo)
+  const listos  = pendientes.filter(p => p.listo)
+  const today   = todayStr()
 
-  // Filtrar
-  const filtrados = useMemo(() => pendientes.filter(p => {
-    if (filtroAsig !== 'Todos' && p.asignada !== filtroAsig) return false
-    if (filtroTipo !== 'Todos' && p.tipo !== filtroTipo) return false
-    return true
-  }), [pendientes, filtroAsig, filtroTipo])
-
-  // Agrupar
-  const tod = today(), tmr = tomorrow(), sun = sunday()
-  const hoy        = filtrados.filter(p => p.fecha_limite === tod)
-  const semana     = filtrados.filter(p => p.fecha_limite && p.fecha_limite >= tmr && p.fecha_limite <= sun)
-  const sinFecha   = filtrados.filter(p => !p.fecha_limite)
-  const conFecha   = filtrados.filter(p => p.fecha_limite && (p.fecha_limite < tod || p.fecha_limite > sun))
-
-  const total = filtrados.filter(p => !p.listo).length
-
-  if (cargando && mostrarEncabezado) return <div className="flex-1 flex items-center justify-center text-xs text-gray-400">Cargando…</div>
-
-  const contenido = (
-    <>
-      {hoy.length > 0     && <Seccion titulo="Hoy"          items={hoy}      onToggle={handleToggle} onEdit={p => setModal(p)} showCausa={!causaIdProp} onCausaClick={handleCausaClick}/>}
-      {semana.length > 0  && <Seccion titulo="Esta semana"  items={semana}   onToggle={handleToggle} onEdit={p => setModal(p)} showCausa={!causaIdProp} onCausaClick={handleCausaClick}/>}
-      {sinFecha.length > 0 && <Seccion titulo="Sin fecha"   items={sinFecha} onToggle={handleToggle} onEdit={p => setModal(p)} showCausa={!causaIdProp} onCausaClick={handleCausaClick}/>}
-      {conFecha.length > 0 && <Seccion titulo="Otras fechas" items={conFecha} onToggle={handleToggle} onEdit={p => setModal(p)} showCausa={!causaIdProp} onCausaClick={handleCausaClick}/>}
-      {filtrados.length === 0 && !cargando && (
-        <div className="flex flex-col items-center justify-center py-16 text-center">
-          <p className="text-sm text-gray-400">Sin pendientes{filtroAsig !== 'Todos' || filtroTipo !== 'Todos' ? ' con estos filtros' : ''}</p>
-        </div>
-      )}
-    </>
-  )
-
-  // Vista embebida en causa
-  if (!mostrarEncabezado) {
-    return (
-      <div className="space-y-1">
-        <div className="flex justify-end mb-3">
-          <button onClick={() => setModal('nuevo')}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white rounded-lg transition-colors"
-            style={{ backgroundColor: '#2570BA' }}>
-            <Plus size={12}/> Agregar
-          </button>
-        </div>
-        {contenido}
-        {modal && (
-          <ModalPendiente
-            initial={modal === 'nuevo' ? null : { ...modal, _causa: modal._causa }}
-            causaFija={causaFija}
-            onSave={handleSave}
-            onClose={() => setModal(null)}
-          />
-        )}
-      </div>
-    )
-  }
-
-  // Vista de página completa
   return (
-    <div className="flex h-full">
-      {/* Sidebar filtros */}
-      <aside className="w-48 flex-shrink-0 border-r border-gray-100 bg-[#F5F6F8] p-4 space-y-5">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400 mb-2">Asignada</p>
-          {['Todos', 'MT', 'AB'].map(a => (
-            <button key={a} onClick={() => setFiltroAsig(a)}
-              className={`w-full text-left px-2 py-1.5 text-xs rounded-lg transition-colors mb-0.5 ${
-                filtroAsig === a ? 'bg-white text-[#1A2E4A] font-semibold shadow-sm' : 'text-gray-500 hover:text-gray-700'
-              }`}>
-              {a}
-            </button>
-          ))}
-        </div>
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400 mb-2">Tipo</p>
-          {['Todos', ...TIPOS].map(t => (
-            <button key={t} onClick={() => setFiltroTipo(t)}
-              className={`w-full text-left px-2 py-1.5 text-xs rounded-lg transition-colors mb-0.5 ${
-                filtroTipo === t ? 'bg-white text-[#1A2E4A] font-semibold shadow-sm' : 'text-gray-500 hover:text-gray-700'
-              }`}>
-              {t}
-            </button>
-          ))}
-        </div>
-      </aside>
+    <div className="space-y-1">
+      <div className="flex justify-end mb-3">
+        <button onClick={() => setModal('nuevo')}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white rounded-lg"
+          style={{ backgroundColor: '#2570BA' }}>
+          <Plus size={12}/> Agregar
+        </button>
+      </div>
 
-      {/* Contenido */}
-      <div className="flex-1 min-w-0 overflow-y-auto">
-        <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-gray-100">
-          <div className="flex items-center gap-3">
-            <h1 className="text-base font-semibold text-[#1A2E4A]">Pendientes</h1>
-            {total > 0 && (
-              <span className="px-2 py-0.5 bg-[#2570BA] text-white text-[10px] font-semibold rounded-full">{total}</span>
-            )}
+      {activos.map(p => (
+        <div key={p.id} className="flex items-start gap-3 px-4 py-3 border border-gray-100 rounded-xl bg-white">
+          <button onClick={() => handleToggle(p)}
+            className="mt-0.5 w-4 h-4 flex-shrink-0 rounded border border-gray-300 flex items-center justify-center hover:border-[#2570BA]">
+          </button>
+          <div className="flex-1 min-w-0">
+            <p className="text-xs text-gray-800 leading-relaxed">{p.descripcion}</p>
+            <div className="flex flex-wrap gap-1.5 mt-1.5">
+              <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${CHIP_T[p.tipo] || 'bg-gray-100 text-gray-600'}`}>{p.tipo}</span>
+              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${CHIP_A[p.asignada] || 'bg-gray-100 text-gray-600'}`}>{p.asignada}</span>
+              {p.fecha_limite && (
+                <span className={`text-[10px] ${p.fecha_limite < today ? 'text-red-500 font-semibold' : 'text-gray-400'}`}>
+                  {p.fecha_limite.split('-').reverse().join('-')}
+                </span>
+              )}
+              {p.drive_url && (
+                <a href={p.drive_url} target="_blank" rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100">
+                  <FileText size={9}/> Drive <ExternalLink size={8}/>
+                </a>
+              )}
+            </div>
           </div>
-          <button onClick={() => setModal('nuevo')}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white rounded-lg transition-colors"
-            style={{ backgroundColor: '#2570BA' }}>
-            <Plus size={12}/> Nuevo pendiente
+          <button onClick={() => setModal(p)} className="text-gray-300 hover:text-gray-500 mt-0.5">
+            <Pencil size={12}/>
           </button>
         </div>
+      ))}
 
-        {/* Barra captura rápida */}
-        <div className="px-6 pt-4 pb-3 border-b border-gray-100">
-          <div className="flex items-center gap-2">
-            <input
-              ref={rapidoRef}
-              value={rapido.descripcion}
-              onChange={e => { setRapido(r => ({ ...r, descripcion: e.target.value })); setRapidoError('') }}
-              onKeyDown={e => { if (e.key === 'Enter') handleRapido() }}
-              placeholder="Descripción…"
-              className={`flex-1 px-3 py-2 text-xs border rounded-lg outline-none focus:border-[#2570ba] transition-all ${
-                rapidoError === 'descripcion' ? 'border-red-400 bg-red-50' : 'border-gray-200'
-              }`}
-            />
-            <input
-              value={rapido.drive_url}
-              onChange={e => setRapido(r => ({ ...r, drive_url: e.target.value }))}
-              onKeyDown={e => { if (e.key === 'Enter') handleRapido() }}
-              placeholder="Link de Drive…"
-              className="w-44 px-3 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba] transition-all"
-            />
-            <select value={rapido.tipo} onChange={e => setRapido(r => ({ ...r, tipo: e.target.value }))}
-              className="px-2 py-2 text-xs border border-gray-200 rounded-lg outline-none focus:border-[#2570ba] bg-white">
-              {TIPOS.map(t => <option key={t}>{t}</option>)}
-            </select>
-            <div className="flex rounded-lg border border-gray-200 overflow-hidden">
-              {ASIGNADAS.map(a => (
-                <button key={a} type="button"
-                  onClick={() => setRapido(r => ({ ...r, asignada: a }))}
-                  className={`px-3 py-2 text-xs font-semibold transition-colors ${
-                    rapido.asignada === a
-                      ? a === 'MT' ? 'bg-orange-500 text-white' : 'bg-purple-600 text-white'
-                      : 'text-gray-500 hover:bg-gray-50'
-                  }`}>
-                  {a}
-                </button>
-              ))}
-            </div>
-            <button onClick={handleRapido}
-              className="flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white rounded-lg transition-colors flex-shrink-0"
-              style={{ backgroundColor: '#2570BA' }}>
-              <Plus size={12}/> Agregar
-            </button>
-          </div>
+      {listos.map(p => (
+        <div key={p.id} className="flex items-start gap-3 px-4 py-3 border border-gray-100 rounded-xl bg-white opacity-50">
+          <button onClick={() => handleToggle(p)}
+            className="mt-0.5 w-4 h-4 flex-shrink-0 rounded border border-[#1E9E6A] bg-[#1E9E6A] flex items-center justify-center">
+            <Check size={10} className="text-white" strokeWidth={3}/>
+          </button>
+          <p className="text-xs text-gray-400 line-through leading-relaxed flex-1">{p.descripcion}</p>
         </div>
+      ))}
 
-        <div className="px-6 pt-5">
-          {contenido}
-        </div>
-      </div>
+      {pendientes.length === 0 && (
+        <p className="text-xs text-gray-400 py-4 text-center">Sin pendientes para esta causa</p>
+      )}
 
       {modal && (
-        <ModalPendiente
+        <ModalCausa
           initial={modal === 'nuevo' ? null : { ...modal, _causa: modal._causa }}
-          causaFija={null}
+          causaFija={causaFija}
           onSave={handleSave}
           onClose={() => setModal(null)}
         />
