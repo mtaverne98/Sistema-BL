@@ -52,6 +52,7 @@ export function NotificationProvider({ children }) {
   const [tareas,     setTareas]     = useState([])
   const [revActiva,  setRevActiva]  = useState(null)
   const [pendientes, setPendientes] = useState([])
+  const [dbNotifs,   setDbNotifs]   = useState([])  // notificaciones desde tabla
   const [settings,   setSettingsState] = useState(loadSettings)
   const [permission, setPermission] = useState(() => {
     try { return Notification.permission } catch { return 'default' }
@@ -92,9 +93,53 @@ export function NotificationProvider({ children }) {
     setPendientes(pend || [])
   }
 
+  async function fetchDbNotifs() {
+    const { data } = await supabase
+      .from('notificaciones')
+      .select('id, titulo, cuerpo, tipo, created_at, datos')
+      .eq('leida', false)
+      .order('created_at', { ascending: false })
+      .limit(30)
+    setDbNotifs(data || [])
+  }
+
+  async function marcarLeidaDb(id: string) {
+    await supabase.from('notificaciones').update({ leida: true }).eq('id', id)
+    setDbNotifs(prev => prev.filter(n => n.id !== id))
+  }
+
+  async function marcarTodasLeidasDb() {
+    await supabase.from('notificaciones').update({ leida: true }).eq('leida', false)
+    setDbNotifs([])
+  }
+
   useEffect(() => {
     fetchData().then(() => { initialLoaded.current = true })
+    fetchDbNotifs()
   }, [])
+
+  // Escuchar notificaciones nuevas desde la tabla en tiempo real
+  useEffect(() => {
+    const channel = supabase
+      .channel('notificaciones-realtime')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notificaciones' }, (payload) => {
+        const n = payload.new as Record<string, unknown>
+        setDbNotifs(prev => [n, ...prev].slice(0, 30))
+        // Notificación de escritorio inmediata
+        if (permission === 'granted') {
+          try {
+            const notif = new Notification('Sistema BL — ' + (n.titulo as string), {
+              body: n.cuerpo as string ?? '',
+              icon: '/logo.jpg',
+              tag: `db-${n.id}`,
+            })
+            notif.onclick = () => { window.focus(); window.location.href = '/audiencias' }
+          } catch {}
+        }
+      })
+      .subscribe()
+    return () => { supabase.removeChannel(channel) }
+  }, [permission])
 
   // Mostrar banner de permiso la primera vez (si no se ha pedido antes y no está concedido)
   useEffect(() => {
@@ -201,8 +246,24 @@ export function NotificationProvider({ children }) {
       })
     }
 
+    // Notificaciones desde la tabla (Reporte PJUD, alertas, etc.)
+    if (settings.tipos.audiencia) {
+      dbNotifs.forEach(n => {
+        const tipo = n.tipo === 'alerta' ? 'plazo' : 'audiencia'
+        items.push({
+          id:         `db-${n.id}`,
+          type:       tipo,
+          urgency:    n.tipo === 'alerta' ? 'medium' : 'high',
+          title:      n.titulo,
+          subtitle:   n.cuerpo ?? '',
+          navigateTo: '/audiencias',
+          dbId:       n.id,
+        })
+      })
+    }
+
     return items
-  }, [plazos, audiencias, tareas, revActiva, pendientes, settings])
+  }, [plazos, audiencias, tareas, revActiva, pendientes, dbNotifs, settings])
 
   // Browser notifications
   useEffect(() => {
@@ -270,7 +331,7 @@ export function NotificationProvider({ children }) {
   }
 
   return (
-    <NotificationCtx.Provider value={{ notifications, permission, requestPermission, dismissPermBanner, showPermBanner, settings, saveSettings }}>
+    <NotificationCtx.Provider value={{ notifications, permission, requestPermission, dismissPermBanner, showPermBanner, settings, saveSettings, dbNotifs, marcarLeidaDb, marcarTodasLeidasDb }}>
       {children}
     </NotificationCtx.Provider>
   )

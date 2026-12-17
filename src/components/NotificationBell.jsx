@@ -20,7 +20,7 @@ function urgencyDot(urgency) {
 }
 
 export default function NotificationBell({ collapsed = false, side = 'right' }) {
-  const { notifications, permission, requestPermission } = useNotifications()
+  const { notifications, permission, requestPermission, dbNotifs, marcarTodasLeidasDb } = useNotifications()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [showBanner, setShowBanner] = useState(false)
@@ -168,9 +168,14 @@ export default function NotificationBell({ collapsed = false, side = 'right' }) 
               <Bell size={14} className="text-[#1a2e4a]" />
               <span className="text-[13px] font-bold text-[#1a2e4a]">Notificaciones</span>
             </div>
-            {total > 0 && (
-              <span className="text-[11px] text-gray-400 tabular-nums">{total} activo{total !== 1 ? 's' : ''}</span>
-            )}
+            <div className="flex items-center gap-2">
+              {dbNotifs?.length > 0 && (
+                <button onClick={marcarTodasLeidasDb} className="text-[10px] text-[#2570BA] hover:underline">Marcar leídas</button>
+              )}
+              {total > 0 && (
+                <span className="text-[11px] text-gray-400 tabular-nums">{total} activo{total !== 1 ? 's' : ''}</span>
+              )}
+            </div>
           </div>
 
           {/* Body */}

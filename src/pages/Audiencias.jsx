@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   Search, Video, MapPin, Calendar, ChevronDown,
   Copy, ExternalLink, CheckCircle, FileText, Users, Check,
-  Download, Plus, AlignLeft, X, Loader2, AlertCircle, Trash2,
+  Download, Plus, AlignLeft, X, Loader2, AlertCircle, Trash2, AlertTriangle,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { pushAudiencia, deleteAudienciaGEvent, getValidToken, isGCalEnabled } from '../lib/googleCalendar'
@@ -1316,6 +1316,18 @@ export default function Audiencias() {
   const [filtroFecha,      setFiltroFecha]      = useState(_ps.filtroFecha ?? 'Todas')
   const [deleteTarget,     setDeleteTarget]     = useState(null)
   const [modalImportar,    setModalImportar]    = useState(false)
+  const [sinVincular,      setSinVincular]      = useState([])
+  const [bandejaOpen,      setBandejaOpen]      = useState(false)
+
+  // ── Fetch sin vincular ──
+  const fetchSinVincular = useCallback(async () => {
+    const { data } = await supabase
+      .from('audiencias_sin_vincular')
+      .select('*')
+      .eq('resuelta', false)
+      .order('created_at', { ascending: false })
+    setSinVincular(data || [])
+  }, [])
 
   // ── Fetch audiencias ──
   const fetchAudiencias = useCallback(async () => {
@@ -1347,6 +1359,7 @@ export default function Audiencias() {
   useEffect(() => {
     fetchAudiencias()
     fetchClientes()
+    fetchSinVincular()
 
     const channel = supabase.channel('audiencias-realtime')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'audiencias' }, fetchAudiencias)
@@ -1483,6 +1496,11 @@ export default function Audiencias() {
 
   const hayFiltros = busqueda || filtroEstado !== 'Todas' || filtroFecha !== 'Todas'
 
+  async function resolverSinVincular(id) {
+    await supabase.from('audiencias_sin_vincular').update({ resuelta: true }).eq('id', id)
+    setSinVincular(prev => prev.filter(sv => sv.id !== id))
+  }
+
   // ── Render ──
   return (
     <div className="flex flex-col h-full bg-[#fafafa]">
@@ -1524,6 +1542,45 @@ export default function Audiencias() {
         {cargando && (
           <div className="flex items-center justify-center py-20 text-gray-300">
             <Loader2 size={28} className="animate-spin" />
+          </div>
+        )}
+
+        {/* ── Bandeja Sin Vincular ── */}
+        {sinVincular.length > 0 && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 overflow-hidden">
+            <button
+              onClick={() => setBandejaOpen(v => !v)}
+              className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left hover:bg-amber-100/60 transition-colors"
+            >
+              <AlertTriangle size={14} className="text-amber-500 flex-shrink-0" />
+              <span className="text-[13px] font-semibold text-amber-800">
+                {sinVincular.length} audiencia{sinVincular.length !== 1 ? 's' : ''} sin vincular — llegaron del reporte pero no se encontró la causa
+              </span>
+              <ChevronDown size={14} className={`ml-auto text-amber-400 transition-transform ${bandejaOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {bandejaOpen && (
+              <div className="border-t border-amber-200 divide-y divide-amber-100">
+                {sinVincular.map(sv => (
+                  <div key={sv.id} className="flex items-start gap-3 px-4 py-2.5">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-[12px] font-semibold text-gray-800">
+                        {sv.tipo} · {sv.fecha?.split('-').reverse().join('-')}{sv.hora ? ' ' + sv.hora.slice(0,5) : ''}
+                      </p>
+                      <p className="text-[11px] text-gray-500 mt-0.5">
+                        {sv.cliente_texto && <span className="font-medium">{sv.cliente_texto} · </span>}
+                        RIT: {sv.rit_raw || 'no informado'} · {sv.tribunal || 'sin tribunal'}
+                      </p>
+                      <p className="text-[10px] text-amber-600 mt-0.5">Reporte {sv.reporte_fecha}</p>
+                    </div>
+                    <button
+                      onClick={() => resolverSinVincular(sv.id)}
+                      className="text-[10px] text-gray-400 hover:text-gray-600 flex-shrink-0 mt-0.5"
+                      title="Marcar como revisada"
+                    >✕</button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
