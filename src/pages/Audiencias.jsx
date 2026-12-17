@@ -749,9 +749,13 @@ function ClienteSearchSelect({ clientes, value, onSelect, inputCls }) {
 // ── ImportarCalendarModal ─────────────────────────────────────────────────────
 const TIPOS_AUD = ['Audiencia', 'Preparación JO', 'Formalización', 'Control de detención', 'Juicio oral', 'Cautelar', 'Otro']
 
+function norm(str) {
+  return str.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
 // Intenta vincular un evento de GCal a un cliente/causa buscando RIT o nombre
 function matchearEvento(ev, clientes, todasCausas) {
-  const texto = `${ev.titulo} ${ev.descripcion} ${ev.ubicacion}`.toLowerCase()
+  const texto = norm(`${ev.titulo} ${ev.descripcion} ${ev.ubicacion}`)
 
   // 1. Buscar patrón RIT/ROL en texto (ej: 986-2025, 101966-1-2026)
   const ritPatterns = texto.match(/\b\d{3,6}-\d{1,2}-?\d{0,4}\b/g) || []
@@ -765,9 +769,9 @@ function matchearEvento(ev, clientes, todasCausas) {
     }
   }
 
-  // 2. Buscar nombre de cliente (al menos 2 palabras > 3 letras coinciden)
+  // 2. Buscar nombre de cliente (al menos 2 palabras > 3 letras coinciden, sin tildes)
   for (const cliente of clientes) {
-    const partes = cliente.nombre.toLowerCase().split(/\s+/).filter(p => p.length > 3)
+    const partes = norm(cliente.nombre).split(/\s+/).filter(p => p.length > 3)
     const hits = partes.filter(p => texto.includes(p))
     if (hits.length >= 2 || (partes.length === 1 && hits.length === 1)) {
       const causasCliente = todasCausas.filter(c => c.cliente_id === cliente.id)
