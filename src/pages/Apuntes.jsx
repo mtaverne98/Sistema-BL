@@ -6,6 +6,11 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { isGCalEnabled, fetchExternalGCalEvents } from '../lib/googleCalendar'
+import { matchCausas, CausaChip } from '../components/PendientesPanel'
+
+// Evita que el arrastre semanal (notas → pendientes) corra dos veces en la misma
+// carga de la app (StrictMode en desarrollo, o volver a entrar a la Agenda).
+let arrastreEjecutado = false
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 const TODAY = new Date().toISOString().slice(0, 10)
@@ -72,6 +77,13 @@ function dayMonth(isoDate)  {
   return `${d.getDate()} de ${MESES[d.getMonth()]}`
 }
 function nowHHMM() { return new Date().toTimeString().slice(0, 5) }
+// Fecha chilena completa: '2025-12-05' o timestamp → '05-12-2025'
+function fmtCL(v) {
+  if (!v) return ''
+  const d = v.length <= 10 ? new Date(v + 'T00:00:00') : new Date(v)
+  if (isNaN(d)) return ''
+  return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`
+}
 function fmtHora(h) { return h ? h.slice(0, 5) : '' }
 
 function isActionText(text) {
@@ -254,12 +266,7 @@ function VieneDAntes({ tareas, notas, ocultos, weekMonday, onOcultarTarea, onDes
     return Math.max(0, Math.floor((ref - d) / 86400000))
   }
 
-  function fmtFecha(fecha) {
-    const d  = new Date(fecha + 'T00:00:00')
-    const dd = String(d.getDate()).padStart(2, '0')
-    const mm = String(d.getMonth() + 1).padStart(2, '0')
-    return `${dd}-${mm}`
-  }
+  const fmtFecha = fmtCL
 
   function handleCheck(tipo, item) {
     if (tipo === 'nota') { onToggleNota(item); return }
@@ -557,21 +564,25 @@ function NotaRow({ nota, onToggle, onDelete, isPast, newNotaId, onConvert, onSav
 }
 
 // ── AnotarInput ───────────────────────────────────────────────────────────────
-function AnotarInput({ date, onSave, isPast }) {
-  const [visible, setVisible] = useState(false)
+function AnotarInput({ date, onSave, isPast, autoOpen = false }) {
+  const [visible, setVisible] = useState(autoOpen)
   const [val, setVal]         = useState('')
   const inputRef = useRef(null)
+
+  // Si el día pasó de vacío a con contenido, el input se monta de nuevo: recuperar el foco
+  useEffect(() => { if (autoOpen) inputRef.current?.focus() }, [autoOpen])
 
   if (isPast) return null
 
   function show() { setVisible(true); setTimeout(() => inputRef.current?.focus(), 20) }
 
+  // Enter guarda y deja el cursor en la misma línea para anotar lo siguiente
   async function save() {
     const t = val.trim()
-    setVisible(false)
+    if (!t) { setVisible(false); return }
     setVal('')
-    if (!t) return
     await onSave(date, t)
+    inputRef.current?.focus()
   }
 
   if (!visible) {
@@ -656,6 +667,8 @@ function DayBlock({
 
   const headerLabel = `${dowShort(iso)}, ${dayMonth(iso)}`
 
+  const [seguirAnotando, setSeguirAnotando] = useState(false)
+
   const handleAddNota = useCallback(async (date, text) => {
     const id = await onAddNota(date, text)
     if (id) {
@@ -669,7 +682,8 @@ function DayBlock({
     return (
       <div className="flex items-center gap-3 px-5 py-2 border-b border-gray-100/80">
         <span className="text-[12px] text-gray-300 min-w-[140px]">{headerLabel}</span>
-        <AnotarInput date={iso} onSave={onAddNota} isPast={isPast} />
+        <AnotarInput date={iso} isPast={isPast}
+          onSave={async (d, t) => { setSeguirAnotando(true); await handleAddNota(d, t) }} />
       </div>
     )
   }
@@ -712,7 +726,7 @@ function DayBlock({
         <div className="px-5 pb-1">
           {visAud.map(a => (
             <EventoItem key={a.id} tipo="audiencia"
-              label={a.cliente_nombre || a.causa_rit || a.rit}
+              label={a.cliente_nombre || a.causa_rit}
               sub={a.tipo}
               hora={a.hora}
               cliente={null}
@@ -720,7 +734,7 @@ function DayBlock({
           ))}
           {visPlaz.map(p => (
             <EventoItem key={p.id} tipo="plazo"
-              label={p.descripcion}
+              label={p.titulo}
               sub={null}
               cliente={p.cliente_nombre || null}
               onOcultar={() => onOcultar(iso, 'plazo', String(p.id))} />
@@ -787,7 +801,7 @@ function DayBlock({
           {/* Externos completados */}
           {doneAud.map(a => (
             <EventoItem key={a.id} tipo="audiencia"
-              label={a.cliente_nombre || a.causa_rit || a.rit}
+              label={a.cliente_nombre || a.causa_rit}
               sub={a.tipo}
               hora={a.hora}
               cliente={null}
@@ -796,7 +810,7 @@ function DayBlock({
           ))}
           {donePlaz.map(p => (
             <EventoItem key={p.id} tipo="plazo"
-              label={p.descripcion}
+              label={p.titulo}
               sub={null}
               cliente={p.cliente_nombre || null}
               isOculto
@@ -844,7 +858,7 @@ function DayBlock({
 
       {/* Anotar */}
       <div className="px-5 pb-3">
-        <AnotarInput date={iso} onSave={handleAddNota} isPast={isPast} />
+        <AnotarInput date={iso} onSave={handleAddNota} isPast={isPast} autoOpen={seguirAnotando} />
       </div>
     </div>
   )
@@ -852,7 +866,7 @@ function DayBlock({
 
 // ── PendienteRow ──────────────────────────────────────────────────────────────
 function PendienteRow({
-  p, children, causas, expanded, isResolving,
+  p, children, causas, linkedCausa, expanded, isResolving, resolvingIds, arrastradoDe,
   onToggleExpand, onToggle, onUndo,
   onAddChild, onEditNota, onDelete,
   weekDays, onMover, onConvertTarea, onConvertSeguimiento,
@@ -865,11 +879,6 @@ function PendienteRow({
   const [moverOpen,      setMoverOpen]      = useState(false)
   const childRef = useRef(null)
   const notaRef  = useRef(null)
-
-  const linkedCausa = useMemo(
-    () => p.causa_id ? causas.find(c => c.id === p.causa_id) : null,
-    [causas, p.causa_id]
-  )
 
   if (isResolving) {
     return (
@@ -920,6 +929,9 @@ function PendienteRow({
               {linkedCausa.cliente_nombre || linkedCausa.rit || '⚖'}
             </p>
           )}
+          {arrastradoDe && (
+            <p className="text-[10px] font-medium text-[#C8862B] mt-0.5">anotado el {fmtCL(arrastradoDe)}</p>
+          )}
         </div>
         {children.length > 0 && (
           <span className="text-[10px] text-gray-300 flex-shrink-0 mt-0.5">
@@ -938,7 +950,19 @@ function PendienteRow({
       {expanded && (
         <div className="px-8 pb-3">
           {/* Punteo */}
-          {children.map(c => (
+          {children.map(c => resolvingIds?.has(c.id) ? (
+            <div key={c.id} className="flex items-center gap-2 py-0.5">
+              <div className="flex-shrink-0 w-3.5 h-3.5 rounded border flex items-center justify-center"
+                style={{ borderColor: '#1E9E6A', background: '#1E9E6A' }}>
+                <Check size={8} color="white" strokeWidth={3} />
+              </div>
+              <span className="flex-1 text-[11px] text-gray-300 line-through">{c.texto}</span>
+              <button onClick={() => onUndo(c)}
+                className="flex items-center gap-1 text-[10px] font-medium text-[#2570BA] hover:underline flex-shrink-0">
+                <Undo2 size={10} /> Deshacer
+              </button>
+            </div>
+          ) : (
             <div key={c.id} className="flex items-center gap-2 py-0.5">
               <button
                 onClick={() => onToggle(c)}
@@ -1072,6 +1096,7 @@ function CausaLinkDropdown({ causas, onLink, onClose }) {
     const qlo = q.toLowerCase()
     return causas.filter(c =>
       (c.rit || '').toLowerCase().includes(qlo) ||
+      (c.ruc || '').toLowerCase().includes(qlo) ||
       (c.cliente_nombre || '').toLowerCase().includes(qlo)
     ).slice(0, 10)
   }, [q, causas])
@@ -1091,6 +1116,114 @@ function CausaLinkDropdown({ causas, onLink, onClose }) {
           </button>
         ))}
       </div>
+    </div>
+  )
+}
+
+// ── PendienteCaptura ──────────────────────────────────────────────────────────
+// Input del brain dump. Si el texto contiene RIT, RUC o nombre de cliente,
+// ofrece vincular la causa (Tab acepta / recorre, clic elige). Enter guarda
+// con causa_id (siempre por id) y deja el cursor listo para el siguiente.
+function PendienteCaptura({ causas, onAdd }) {
+  const [val, setVal]           = useState('')
+  const [elegida, setElegida]   = useState(null)
+  const [descartada, setDescartada] = useState(false)
+  const inputRef = useRef(null)
+
+  const sugerencias = useMemo(() => matchCausas(val, causas), [val, causas])
+
+  async function guardar() {
+    const texto = val.trim()
+    if (!texto) return
+    const causaId = elegida?.id || null
+    setVal(''); setElegida(null); setDescartada(false)
+    inputRef.current?.focus()
+    const ok = await onAdd(texto, causaId)
+    if (!ok) setVal(prev => prev || texto) // si falló el guardado, no se pierde lo escrito
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Enter') { e.preventDefault(); guardar(); return }
+    if (e.key === 'Tab' && sugerencias.length > 0) {
+      e.preventDefault()
+      const idx = elegida ? sugerencias.findIndex(c => c.id === elegida.id) : -1
+      setElegida(sugerencias[(idx + 1) % sugerencias.length])
+      setDescartada(false)
+    }
+    if (e.key === 'Escape') { setElegida(null); setDescartada(true) }
+  }
+
+  const mostrarSugerencias = !elegida && !descartada && sugerencias.length > 0 && val.trim().length >= 2
+
+  return (
+    <div className="px-5 py-3 border-b border-[#E3E7EC] flex-shrink-0">
+      <div className="flex items-center gap-2">
+        <div className="w-4 h-4 rounded border border-gray-200 flex-shrink-0" />
+        <input
+          ref={inputRef}
+          type="text"
+          value={val}
+          onChange={e => { setVal(e.target.value); setElegida(null); setDescartada(false) }}
+          onKeyDown={onKeyDown}
+          placeholder="Anotar pendiente… (Enter)"
+          className="flex-1 text-[12px] text-gray-700 bg-transparent border-0 outline-none placeholder:text-gray-300"
+        />
+      </div>
+      {elegida && (
+        <div className="flex items-center gap-1.5 mt-1.5 ml-6">
+          <span className="text-[10px] text-gray-400">Se vincula a:</span>
+          <CausaChip causa={elegida} onRemove={() => { setElegida(null); setDescartada(true); inputRef.current?.focus() }} />
+        </div>
+      )}
+      {mostrarSugerencias && (
+        <div className="flex items-center gap-1 flex-wrap mt-1.5 ml-6">
+          <span className="text-[10px] text-gray-400 flex-shrink-0">¿Vincular a?</span>
+          {sugerencias.map((c, i) => (
+            <CausaChip key={c.id} causa={c} tab={i === 0}
+              onClick={() => { setElegida(c); inputRef.current?.focus() }} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── CompletadasPendientes ─────────────────────────────────────────────────────
+// Completadas plegadas por defecto. El checkbox verde reabre el pendiente.
+function CompletadasPendientes({ items, causaById, onReabrir }) {
+  const [open, setOpen] = useState(false)
+  if (items.length === 0) return null
+  return (
+    <div className="px-5 pt-2 pb-1">
+      <button onClick={() => setOpen(s => !s)}
+        className="text-[11px] text-gray-300 hover:text-gray-500 transition-colors">
+        {open
+          ? `▾ Ocultar ${items.length} completada${items.length !== 1 ? 's' : ''}`
+          : `▸ Mostrar ${items.length} completada${items.length !== 1 ? 's' : ''}`}
+      </button>
+      {open && (
+        <div className="mt-1">
+          {items.map(p => {
+            const c = p.causa_id ? causaById[p.causa_id] : null
+            return (
+              <div key={p.id} className="flex items-start gap-2 py-1.5 border-b border-gray-50">
+                <button onClick={() => onReabrir(p)} title="Reabrir"
+                  className="flex-shrink-0 mt-0.5 w-4 h-4 rounded border flex items-center justify-center"
+                  style={{ borderColor: '#1E9E6A', background: '#1E9E6A' }}>
+                  <Check size={9} color="white" strokeWidth={3} />
+                </button>
+                <div className="flex-1 min-w-0">
+                  <span className="text-[12px] text-gray-400 line-through leading-snug">{p.texto}</span>
+                  {c && <p className="text-[10px] text-gray-400 mt-0.5">{c.cliente_nombre || c.rit || c.ruc}</p>}
+                </div>
+                {p.resuelto_at && (
+                  <span className="text-[10px] text-gray-300 tabular-nums flex-shrink-0 mt-0.5">{fmtCL(p.resuelto_at)}</span>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -1142,7 +1275,11 @@ export default function Apuntes() {
   const [atrasadasNotas,   setAtrasadasNotas]   = useState([])
 
   const [pendientes,      setPendientes]      = useState([])
-  const [pendienteInput,  setPendienteInput]  = useState('')
+  const [completadas,     setCompletadas]     = useState([]) // agenda_pendientes resueltos (padres)
+  const [causasExtra,     setCausasExtra]     = useState([]) // causas vinculadas que no están abiertas
+  const [pendTab,         setPendTab]         = useState(() => {
+    try { return localStorage.getItem('agenda_pend_tab') || 'lista' } catch { return 'lista' }
+  })
   const [expandedPendId,  setExpandedPendId]  = useState(null)
   const [resolvingIds,    setResolvingIds]    = useState(new Set())
   const resolveBatches = useRef({})
@@ -1189,13 +1326,14 @@ export default function Apuntes() {
         { data: atNotasData },
       ] = await Promise.all([
         supabase.from('agenda_notas').select('*').gte('fecha', start).lte('fecha', end).order('hora'),
-        supabase.from('audiencias').select('id, fecha, hora, rit, causa_rit, cliente_nombre, tipo')
+        supabase.from('audiencias').select('id, fecha, hora, causa_rit, cliente_nombre, tipo')
           .gte('fecha', start).lte('fecha', end).order('hora'),
         supabase.from('tareas').select('id, titulo, fecha_vencimiento, cliente_nombre, estado, prioridad')
           .eq('estado', 'Pendiente').gte('fecha_vencimiento', start).lte('fecha_vencimiento', end),
-        supabase.from('plazos').select('id, descripcion, fecha_limite, causa_rit, cliente_nombre, urgente')
-          .gte('fecha_limite', start).lte('fecha_limite', end),
-        supabase.from('reuniones').select('id, fecha_jueves, titulo')
+        // Columnas reales: plazos.titulo / fecha_vencimiento; reuniones no tiene título
+        supabase.from('plazos').select('id, titulo, fecha_vencimiento, causa_rit, cliente_nombre, estado')
+          .gte('fecha_vencimiento', start).lte('fecha_vencimiento', end),
+        supabase.from('reuniones').select('id, fecha_jueves')
           .gte('fecha_jueves', start).lte('fecha_jueves', end),
         supabase.from('clientes').select('id, nombre'),
         supabase.from('causas').select('id, rit, ruc, materia, cliente_nombre, estado')
@@ -1213,7 +1351,7 @@ export default function Apuntes() {
       setNotas(groupBy(notasData, 'fecha'))
       setAudiencias(groupBy(audData, 'fecha'))
       setTareas(groupBy(tareasData, 'fecha_vencimiento'))
-      setPlazos(groupBy(plazosData, 'fecha_limite'))
+      setPlazos(groupBy(plazosData, 'fecha_vencimiento'))
       setReuniones(groupBy(reunData, 'fecha_jueves'))
       setClientes(clientesData || [])
       setCausas(causasData || [])
@@ -1255,7 +1393,7 @@ export default function Apuntes() {
     return () => { cancelled = true }
   }, [weekMonday])
 
-  // ── Fetch pendientes ────────────────────────────────────────────────────────
+  // ── Fetch pendientes (lista continua: no se filtra por semana) ──────────────
   useEffect(() => {
     supabase.from('agenda_pendientes').select('*')
       .eq('resuelto', false)
@@ -1264,6 +1402,14 @@ export default function Apuntes() {
         if (error) console.error('[agenda_pendientes] fetch:', error.message)
         setPendientes((data || []).filter(p => p.texto !== '-'))
       })
+    supabase.from('agenda_pendientes').select('*')
+      .eq('resuelto', true).is('parent_id', null)
+      .order('resuelto_at', { ascending: false, nullsFirst: false })
+      .limit(200)
+      .then(({ data, error }) => {
+        if (error) console.error('[agenda_pendientes] fetch completadas:', error.message)
+        setCompletadas((data || []).filter(p => p.texto !== '-'))
+      })
   }, [])
 
   useEffect(() => () => {
@@ -1271,7 +1417,12 @@ export default function Apuntes() {
   }, [])
 
   // ── Convertir notas sin marcar de la semana anterior → pendientes ───────────
+  // Antes: insertaba con la columna origen_nota_fecha (que no existe en la tabla),
+  // el insert fallaba en silencio y aun así marcaba las notas como completadas,
+  // con lo que desaparecían. Ahora solo se marcan si el insert funcionó.
   useEffect(() => {
+    if (arrastreEjecutado) return
+    arrastreEjecutado = true
     const prevMonday = addDays(getMonday(TODAY), -7)
     const prevSunday = addDays(prevMonday, 6)
 
@@ -1279,19 +1430,47 @@ export default function Apuntes() {
       .select('*')
       .eq('completada', false)
       .gte('fecha', prevMonday).lte('fecha', prevSunday)
-      .then(async ({ data }) => {
+      .then(async ({ data, error: selErr }) => {
+        if (selErr) { console.error('[arrastre] select notas:', selErr.message); return }
         if (!data || data.length === 0) return
-        const rows = data.map(n => ({
-          texto: `${n.texto}`,
-          resuelto: false,
-          parent_id: null,
-          origen_nota_fecha: n.fecha,
-        }))
-        const { data: inserted } = await supabase.from('agenda_pendientes').insert(rows).select()
-        await supabase.from('agenda_notas').update({ completada: true }).in('id', data.map(n => n.id))
-        if (inserted?.length) setPendientes(prev => [...prev, ...inserted])
+        const base = data.map(n => ({ texto: `${n.texto}`, resuelto: false, parent_id: null }))
+        let { data: inserted, error } = await supabase.from('agenda_pendientes')
+          .insert(data.map((n, i) => ({ ...base[i], origen_nota_fecha: n.fecha }))).select()
+        if (error && /origen_nota_fecha/.test(error.message || '')) {
+          // Columna aún no creada (ver SQL del PR): arrastrar igual, sin la fecha de origen
+          ;({ data: inserted, error } = await supabase.from('agenda_pendientes').insert(base).select())
+        }
+        if (error || !inserted?.length) {
+          console.error('[arrastre] insert pendientes:', error?.message)
+          arrastreEjecutado = false
+          return
+        }
+        const { error: updErr } = await supabase.from('agenda_notas')
+          .update({ completada: true }).in('id', data.map(n => n.id))
+        if (updErr) console.error('[arrastre] marcar notas:', updErr.message)
+        setPendientes(prev => [...prev, ...inserted])
       })
   }, [])
+
+  // ── Causas: lookup por id (incluye causas vinculadas que ya no están abiertas) ──
+  const causaById = useMemo(() => {
+    const m = {}
+    for (const c of causasExtra) m[c.id] = c
+    for (const c of causas) m[c.id] = c
+    return m
+  }, [causas, causasExtra])
+
+  useEffect(() => {
+    if (loading || causas.length === 0) return
+    const faltan = [...new Set([...pendientes, ...completadas].map(p => p.causa_id).filter(Boolean))]
+      .filter(id => !causaById[id])
+    if (faltan.length === 0) return
+    supabase.from('causas').select('id, rit, ruc, materia, cliente_nombre, estado').in('id', faltan)
+      .then(({ data, error }) => {
+        if (error) { console.error('[causas extra]:', error.message); return }
+        if (data?.length) setCausasExtra(prev => [...prev, ...data])
+      })
+  }, [pendientes, completadas, causaById, loading])
 
   // ── Handlers: ocultos ───────────────────────────────────────────────────────
   const handleOcultar = useCallback(async (fecha, origen, itemId) => {
@@ -1426,15 +1605,22 @@ export default function Apuntes() {
   }
 
   // ── Handlers: pendientes ────────────────────────────────────────────────────
-  async function handleAddPendiente(causaId = null) {
-    const texto = pendienteInput.trim()
-    if (!texto) return
-    setPendienteInput('')
+  async function handleAddPendiente(texto, causaId = null) {
+    if (!texto) return false
     const row = { texto, resuelto: false, parent_id: null }
     if (causaId) row.causa_id = causaId
     const { data, error } = await supabase.from('agenda_pendientes').insert([row]).select().single()
-    if (error) { console.error('[agenda_pendientes] insert:', error.message); return }
+    if (error) { console.error('[agenda_pendientes] insert:', error.message); return false }
     if (data) setPendientes(prev => [...prev, data])
+    return true
+  }
+
+  async function handleReabrirPendiente(p) {
+    const { error } = await supabase.from('agenda_pendientes')
+      .update({ resuelto: false, resuelto_at: null }).eq('id', p.id)
+    if (error) { console.error('[agenda_pendientes] reabrir:', error.message); return }
+    setCompletadas(prev => prev.filter(x => x.id !== p.id))
+    setPendientes(prev => [...prev, { ...p, resuelto: false, resuelto_at: null }])
   }
 
   async function handleLinkPendiente(p, causaId) {
@@ -1472,8 +1658,12 @@ export default function Apuntes() {
     const batchKey = ids[0]
     setResolvingIds(prev => { const n = new Set(prev); ids.forEach(id => n.add(id)); return n })
     ids.forEach(id => { idToBatch.current[id] = batchKey })
+    const resueltoAt = new Date().toISOString()
+    const padres = pendientes.filter(x => ids.includes(x.id) && !x.parent_id)
+      .map(x => ({ ...x, resuelto: true, resuelto_at: resueltoAt }))
     const timer = setTimeout(() => {
       setPendientes(prev => prev.filter(x => !ids.includes(x.id)))
+      if (padres.length) setCompletadas(c => [...padres, ...c.filter(x => !ids.includes(x.id))])
       setResolvingIds(prev => { const n = new Set(prev); ids.forEach(id => n.delete(id)); return n })
       ids.forEach(id => delete idToBatch.current[id])
       delete resolveBatches.current[batchKey]
@@ -1546,8 +1736,63 @@ export default function Apuntes() {
     await resolvePendienteGroupSilent(p)
   }
 
-  // Todos los pendientes propios (planos, sin jerarquía de tabs)
-  const todosPendientes = pendienteParents
+  // ── Pestañas Lista / Por causa / Sin causa ─────────────────────────────────
+  // "Arrastrados": vienen de notas de la semana anterior (origen_nota_fecha).
+  // Se muestran en su propio bloque; las pestañas filtran ambos.
+  const filtroTab = p => pendTab === 'sin' ? !p.causa_id : pendTab === 'causa' ? !!p.causa_id : true
+  const pendNormales   = pendienteParents.filter(p => !p.origen_nota_fecha)
+  const pendArrastrados = pendienteParents.filter(p => !!p.origen_nota_fecha)
+  const visiblesNormales   = pendNormales.filter(filtroTab)
+  const visiblesArrastrados = pendArrastrados.filter(filtroTab)
+  const visiblesCompletadas = completadas.filter(filtroTab)
+  const contTab = {
+    lista: pendienteParents.length,
+    causa: pendienteParents.filter(p => p.causa_id).length,
+    sin:   pendienteParents.filter(p => !p.causa_id).length,
+  }
+
+  // Por causa: grupos ordenados por cliente
+  const gruposPorCausa = useMemo(() => {
+    if (pendTab !== 'causa') return []
+    const m = {}
+    for (const p of visiblesNormales) (m[p.causa_id] ||= []).push(p)
+    return Object.entries(m)
+      .map(([id, items]) => ({ id, causa: causaById[id] || null, items }))
+      .sort((a, b) => (a.causa?.cliente_nombre || '~').localeCompare(b.causa?.cliente_nombre || '~', 'es'))
+  }, [pendTab, visiblesNormales, causaById])
+
+  function cambiarTab(t) {
+    setPendTab(t)
+    try { localStorage.setItem('agenda_pend_tab', t) } catch {}
+  }
+
+  function renderPendiente(p) {
+    return (
+      <PendienteRow
+        key={p.id}
+        p={p}
+        children={childrenByParent[p.id] || []}
+        causas={causas}
+        linkedCausa={p.causa_id ? causaById[p.causa_id] || null : null}
+        expanded={expandedPendId === p.id}
+        isResolving={resolvingIds.has(p.id)}
+        resolvingIds={resolvingIds}
+        arrastradoDe={p.origen_nota_fecha || null}
+        onToggleExpand={() => setExpandedPendId(prev => prev === p.id ? null : p.id)}
+        onToggle={handleTogglePendiente}
+        onUndo={handleUndoPendiente}
+        onAddChild={handleAddChild}
+        onEditNota={handleEditNota}
+        onDelete={handleDeletePendiente}
+        weekDays={weekDays}
+        onMover={handleMoverPendiente}
+        onConvertTarea={handleConvertPendienteTarea}
+        onConvertSeguimiento={handleConvertPendienteSeguimiento}
+        onLink={handleLinkPendiente}
+        onUnlink={handleUnlinkPendiente}
+      />
+    )
+  }
 
   function navWeek(delta) {
     const next = addDays(weekMonday, delta * 7)
@@ -1616,7 +1861,7 @@ export default function Apuntes() {
           <div className="px-5 py-2 bg-gray-50 border-b border-gray-100 flex-shrink-0">
             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">La semana</span>
           </div>
-          <div className="flex-1 overflow-y-auto bg-white">
+          <div className="flex-1 overflow-y-auto bg-white fab-clear">
             {loading ? (
               <div className="flex items-center justify-center py-12">
                 <div className="w-5 h-5 border-2 border-[#1a2e4a]/20 border-t-[#1a2e4a] rounded-full animate-spin" />
@@ -1648,7 +1893,6 @@ export default function Apuntes() {
               ))}
               </>
             )}
-            <div className="h-8" />
           </div>
           {/* Leyenda de tipos */}
           <Leyenda />
@@ -1657,60 +1901,80 @@ export default function Apuntes() {
         {/* ── Columna derecha: Pendientes (40%) ── */}
         <div className="min-[1100px]:flex-1 flex flex-col overflow-hidden bg-white">
 
-          {/* Input */}
-          <div className="px-5 py-3 border-b border-[#E3E7EC] flex-shrink-0">
-            <div className="flex items-center gap-2">
-              <div className="w-4 h-4 rounded border border-gray-200 flex-shrink-0" />
-              <input
-                type="text"
-                value={pendienteInput}
-                onChange={e => setPendienteInput(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddPendiente() } }}
-                placeholder="Anotar pendiente… (Enter)"
-                className="flex-1 text-[12px] text-gray-700 bg-transparent border-0 outline-none placeholder:text-gray-300"
-              />
-            </div>
+          {/* Input con detección de causa */}
+          <PendienteCaptura causas={causas} onAdd={handleAddPendiente} />
+
+          {/* Pestañas con contador */}
+          <div className="px-5 pt-2.5 pb-2 flex items-center gap-1.5 border-b border-gray-100 flex-shrink-0">
+            {[
+              { k: 'lista', label: 'Lista' },
+              { k: 'causa', label: 'Por causa' },
+              { k: 'sin',   label: 'Sin causa' },
+            ].map(({ k, label }) => (
+              <button key={k} onClick={() => cambiarTab(k)}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                  pendTab === k ? 'bg-[#1A2E4A] text-white' : 'text-[#4A5568] hover:bg-[#F5F6F8]'
+                }`}>
+                {label}
+                <span className={`text-[9px] font-semibold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center tabular-nums ${
+                  pendTab === k ? 'bg-white/20 text-white' : 'bg-[#F1F2F4] text-[#6B7280]'
+                }`}>{contTab[k]}</span>
+              </button>
+            ))}
           </div>
 
-          {/* Lista scrollable */}
-          <div className="flex-1 overflow-y-auto">
+          {/* Lista scrollable (fab-clear: que el botón "+ Nuevo" no tape lo último) */}
+          <div className="flex-1 overflow-y-auto fab-clear">
 
-            {/* ── MIS PENDIENTES ── */}
-            <div className="px-5 pt-3 pb-1 flex items-center justify-between">
-              <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Mis pendientes</span>
-              {todosPendientes.length > 0 && (
-                <span className="text-[10px] tabular-nums text-gray-300">{todosPendientes.length}</span>
-              )}
-            </div>
-
-            {todosPendientes.length === 0 ? (
+            {visiblesNormales.length === 0 && visiblesArrastrados.length === 0 && (
               <div className="px-5 py-4">
-                <p className="text-[11px] text-gray-300">Sin pendientes · todo en orden</p>
+                <p className="text-[11px] text-gray-300">
+                  {pendTab === 'causa' ? 'Sin pendientes vinculados a causas'
+                    : pendTab === 'sin' ? 'Todos los pendientes tienen causa'
+                    : 'Sin pendientes · todo en orden'}
+                </p>
               </div>
-            ) : (
-              todosPendientes.map(p => (
-                <PendienteRow
-                  key={p.id}
-                  p={p}
-                  children={childrenByParent[p.id] || []}
-                  causas={causas}
-                  expanded={expandedPendId === p.id}
-                  isResolving={resolvingIds.has(p.id)}
-                  onToggleExpand={() => setExpandedPendId(prev => prev === p.id ? null : p.id)}
-                  onToggle={handleTogglePendiente}
-                  onUndo={handleUndoPendiente}
-                  onAddChild={handleAddChild}
-                  onEditNota={handleEditNota}
-                  onDelete={handleDeletePendiente}
-                  weekDays={weekDays}
-                  onMover={handleMoverPendiente}
-                  onConvertTarea={handleConvertPendienteTarea}
-                  onConvertSeguimiento={handleConvertPendienteSeguimiento}
-                  onLink={handleLinkPendiente}
-                  onUnlink={handleUnlinkPendiente}
-                />
-              ))
             )}
+
+            {pendTab === 'causa'
+              ? gruposPorCausa.map(g => (
+                  <div key={g.id}>
+                    <div className="px-5 pt-3 pb-1 flex items-center gap-2 bg-[#F5F6F8] border-b border-gray-100">
+                      <Scale size={10} className="text-[#2570BA] flex-shrink-0" />
+                      <span className="text-[11px] font-bold text-[#1A2E4A] truncate">
+                        {g.causa?.cliente_nombre || 'Causa'}
+                      </span>
+                      {(g.causa?.rit || g.causa?.ruc) && (
+                        <span className="text-[10px] font-mono text-gray-400 truncate">{g.causa.rit || g.causa.ruc}</span>
+                      )}
+                      <span className="ml-auto text-[10px] tabular-nums text-gray-300">{g.items.length}</span>
+                    </div>
+                    {g.items.map(renderPendiente)}
+                  </div>
+                ))
+              : visiblesNormales.map(renderPendiente)}
+
+            {/* ── ARRASTRADOS DE LA SEMANA ANTERIOR ── */}
+            {visiblesArrastrados.length > 0 && (
+              <div className="border-t border-[#E3E7EC] mt-2">
+                <div className="flex items-center gap-2 px-5 py-2.5 bg-amber-50/60">
+                  <span className="text-[10px] font-bold text-amber-700 uppercase tracking-widest">Arrastrados</span>
+                  <span className="text-[9px] font-bold tabular-nums px-1.5 py-0.5 rounded-full"
+                    style={{ background: '#FEF3C7', color: '#92400E' }}>
+                    {visiblesArrastrados.length}
+                  </span>
+                  <span className="text-[10px] text-amber-600/70">quedaron sin marcar la semana anterior</span>
+                </div>
+                {visiblesArrastrados.map(renderPendiente)}
+              </div>
+            )}
+
+            {/* ── COMPLETADAS (plegadas) ── */}
+            <CompletadasPendientes
+              items={visiblesCompletadas}
+              causaById={causaById}
+              onReabrir={handleReabrirPendiente}
+            />
 
             {/* ── VIENE DE ANTES ── */}
             <VieneDAntes
@@ -1722,8 +1986,6 @@ export default function Apuntes() {
               onDesocultarTarea={handleDesocultarAtrasadaTarea}
               onToggleNota={handleToggleNota}
             />
-
-            <div className="h-8" />
           </div>
         </div>
       </div>

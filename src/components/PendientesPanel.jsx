@@ -17,28 +17,36 @@ function deaccent(s) {
   return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 }
 
-function matchCausas(text, causas) {
-  if (!text || text.trim().length < 2) return []
-  const tNorm = normId(text)
-  const tDe   = deaccent(text)
-  return causas.filter(c => {
-    if (c.rit && normId(c.rit).length >= 3 && tNorm.includes(normId(c.rit))) return true
-    if (c.ruc && normId(c.ruc).length >= 4 && tNorm.includes(normId(c.ruc))) return true
-    if (c.cliente_nombre) {
-      const tokens = c.cliente_nombre.split(/\s+/).filter(w => w.length >= 3)
-      if (tokens.some(tok => tDe.includes(deaccent(tok)))) return true
-    }
-    return false
-  }).slice(0, 5)
-}
+// Palabras de nombres que no identifican a un cliente (evita falsos positivos)
+const NOMBRE_STOPWORDS = new Set([
+  'sociedad', 'limitada', 'ltda', 'comercial', 'inversiones', 'empresa', 'empresas',
+  'servicios', 'compania', 'chile', 'santiago', 'grupo',
+])
 
-function causaLabel(c) {
-  if (!c) return '—'
-  return c.ruc || c.rit || c.materia || c.cliente_nombre || '—'
+// Reconoce RIT, RUC o nombre del cliente en un texto libre.
+// Devuelve hasta 5 causas, primero las que calzan por RIT/RUC.
+// El vínculo final siempre se guarda por causa.id, nunca por nombre.
+export function matchCausas(text, causas) {
+  if (!text || text.trim().length < 2 || !causas?.length) return []
+  const tNorm  = normId(text)
+  const tWords = new Set(deaccent(text).split(/[^a-z0-9ñ]+/).filter(Boolean))
+  const hits = []
+  for (const c of causas) {
+    let score = 0
+    if (c.rit && normId(c.rit).length >= 3 && tNorm.includes(normId(c.rit))) score += 10
+    if (c.ruc && normId(c.ruc).length >= 4 && tNorm.includes(normId(c.ruc))) score += 10
+    if (c.cliente_nombre) {
+      const tokens = deaccent(c.cliente_nombre).split(/[^a-z0-9ñ]+/)
+        .filter(w => w.length >= 4 && !NOMBRE_STOPWORDS.has(w))
+      score += tokens.filter(tok => tWords.has(tok)).length
+    }
+    if (score > 0) hits.push({ c, score })
+  }
+  return hits.sort((a, b) => b.score - a.score).slice(0, 5).map(h => h.c)
 }
 
 // ── CausaChip: chip inline para causa vinculada ───────────────────────────────
-function CausaChip({ causa, onRemove, onClick, tab }) {
+export function CausaChip({ causa, onRemove, onClick, tab }) {
   const label = causa.ruc || causa.rit || '⚖'
   const sub   = causa.cliente_nombre?.split(' ')[0]
   return (
@@ -175,7 +183,7 @@ export function PendientesItem({
           ) : (
             <span
               onDoubleClick={() => onStartEdit(p)}
-              className={`flex-1 text-xs leading-relaxed cursor-text ${isOld ? 'text-gray-300' : 'text-gray-700'}`}
+              className="flex-1 text-xs leading-relaxed cursor-text text-gray-700"
             >
               {p.texto}
             </span>
@@ -190,7 +198,7 @@ export function PendientesItem({
           )}
 
           {isOld && !isEditing && !linkedCausa && (
-            <span className="text-[9px] text-gray-300 flex-shrink-0 mt-0.5 tabular-nums">{dias}d</span>
+            <span className="text-[9px] font-semibold text-[#C8862B] flex-shrink-0 mt-0.5 tabular-nums" title="Días desde que se anotó">{dias}d</span>
           )}
         </div>
 
