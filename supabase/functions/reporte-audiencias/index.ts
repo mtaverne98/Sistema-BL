@@ -30,6 +30,19 @@ function ritCoincide(ritCausa: string | null | undefined, ritIncoming: string): 
 }
 
 // ── Normalización de tribunal (comparación parcial) ───────────────────────────
+function tipoNorm(t: string | null | undefined): string {
+  return (t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim()
+}
+
+// Hora vacía o 00:00 → null ("Sin hora")
+function normHora(h: string | null | undefined): string | null {
+  const v = (h ?? '').trim().slice(0, 5)
+  if (!v || v === '00:00') return null
+  return v
+}
+
+const fechaCL = (f: string) => f.split('-').reverse().join('-')
+
 function tribunalCoincide(tCausa: string | null | undefined, tIncoming: string): boolean {
   if (!tCausa || !tIncoming) return true  // si uno falta, no filtrar
   const a = tCausa.toLowerCase().replace(/[^a-záéíóúñ0-9]/g, '')
@@ -75,7 +88,7 @@ serve(async (req) => {
     const tribunal  = (aud.tribunal ?? '').trim()
     const tipo      = (aud.tipo ?? 'Audiencia').trim()
     const fecha     = aud.fecha ?? ''
-    const hora      = aud.hora ?? null
+    const hora      = normHora(aud.hora)
     const modalidad = aud.modalidad ?? null
     const clienteTxt = aud.cliente ?? ''
 
@@ -117,34 +130,34 @@ serve(async (req) => {
     }
 
     // ── Buscar duplicado: misma causa + tipo + fecha ──────────────────────
-    const { data: existente } = await sb
+    const { data: mismaFecha } = await sb
       .from('audiencias')
-      .select('id, fecha, hora')
+      .select('id, fecha, hora, tipo')
       .eq('causa_id', causa.id)
-      .eq('tipo', tipo)
       .eq('fecha', fecha)
-      .maybeSingle()
+    const existente = (mismaFecha ?? []).find(a => tipoNorm(a.tipo) === tipoNorm(tipo))
 
     if (existente) {
-      const horaDistinta = hora && existente.hora && hora !== existente.hora.slice(0, 5)
-      if (!horaDistinta) {
+      const horaAnterior = existente.hora ? existente.hora.slice(0, 5) : null
+      if (!hora || hora === horaAnterior) {
         resumen.duplicadas++
         resumen.detalle.push({ rit: ritRaw, resultado: 'duplicada', causa_id: causa.id })
         continue
       }
-      // ── Actualizar hora ───────────────────────────────────────────────
-      const horaAnterior = existente.hora
-      await sb.from('audiencias').update({ hora, origen: 'Reporte PJUD', reporte_fecha: fechaReporte }).eq('id', existente.id)
+      // ── Cambio de hora ────────────────────────────────────────────────
+      const cliente = causa.cliente_nombre ?? clienteTxt
+      const deTxt   = horaAnterior ?? 'Sin hora'
+      await sb.from('audiencias').update({ hora, reporte_fecha: fechaReporte }).eq('id', existente.id)
       await sb.from('audiencias_log').insert({
         audiencia_id: existente.id,
         causa_id:     causa.id,
         tipo_cambio:  'hora_actualizada',
-        detalle:      `Hora actualizada de ${horaAnterior} a ${hora} por reporte ${fechaReporte}`,
+        detalle:      `Cambio de hora: de ${deTxt} a ${hora} (reporte ${fechaCL(fechaReporte)})`,
         origen:       'Reporte PJUD',
       })
       await sb.from('notificaciones').insert({
-        titulo: `Hora cambiada: ${causa.cliente_nombre ?? clienteTxt}`,
-        cuerpo:  `${tipo} · ${fecha} · antes ${horaAnterior?.slice(0,5) ?? '?'} → ahora ${hora} · ${tribunal}`,
+        titulo: `Cambio de hora: ${cliente} · ${fechaCL(fecha)} · de ${deTxt} a ${hora}`,
+        cuerpo:  `${tipo} · ${tribunal || causa.tribunal || ''}`,
         tipo:    'audiencia',
         datos:   { causa_id: causa.id, audiencia_id: existente.id },
       })
@@ -169,6 +182,13 @@ serve(async (req) => {
       reporte_fecha:  fechaReporte,
     }).select('id').single()
 
+    // El trigger de la BD marca como "Reprogramada" la anterior (misma causa
+    // y tipo, otra fecha) y notifica. Aquí solo se refleja en el resumen.
+    const { data: anteriores } = nueva
+      ? await sb.from('audiencias').select('id').eq('reprogramada_a', nueva.id)
+      : { data: [] }
+    const esReprogramacion = (anteriores ?? []).length > 0
+
     if (nueva) {
       await sb.from('audiencias_log').insert({
         audiencia_id: nueva.id,
@@ -177,8 +197,8 @@ serve(async (req) => {
         detalle:      `Creada desde reporte ${fechaReporte}`,
         origen:       'Reporte PJUD',
       })
-      const fechaFmt = fecha.split('-').reverse().join('-')
-      await sb.from('notificaciones').insert({
+      const fechaFmt = fechaCL(fecha)
+      if (!esReprogramacion) await sb.from('notificaciones').insert({
         titulo: `Nueva audiencia: ${causa.cliente_nombre ?? clienteTxt}`,
         cuerpo:  `${tipo} · ${fechaFmt}${hora ? ' ' + hora : ''} · ${tribunal || causa.tribunal || ''}`,
         tipo:    'audiencia',
@@ -186,7 +206,7 @@ serve(async (req) => {
       })
     }
     resumen.creadas++
-    resumen.detalle.push({ rit: ritRaw, resultado: 'creada', causa_id: causa.id })
+    resumen.detalle.push({ rit: ritRaw, resultado: esReprogramacion ? 'reprogramada' : 'creada', causa_id: causa.id })
   }
 
   return json({ ok: true, fecha_reporte: fechaReporte, ...resumen })

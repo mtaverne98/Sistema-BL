@@ -15,10 +15,21 @@ const TOMORROW = (() => { const d = new Date(); d.setDate(d.getDate() + 1); retu
 const SEMANA_FIN = (() => { const d = new Date(); d.setDate(d.getDate() + 7); return d.toISOString().split('T')[0] })()
 
 const ESTADO_AUD = {
-  'Programada': { badge: 'bg-blue-50 text-blue-600',        dot: 'bg-blue-400'     },
-  'Realizada':  { badge: 'bg-emerald-50 text-emerald-600',  dot: 'bg-emerald-400'  },
-  'Suspendida': { badge: 'bg-amber-50 text-amber-700',      dot: 'bg-amber-400'    },
+  'Programada':             { badge: 'bg-blue-50 text-blue-600',        dot: 'bg-blue-400'     },
+  'Pendiente de resultado': { badge: 'bg-amber-50 text-amber-700',      dot: 'bg-amber-400'    },
+  'Realizada':              { badge: 'bg-emerald-50 text-emerald-600',  dot: 'bg-emerald-400'  },
+  'Suspendida':             { badge: 'bg-red-50 text-red-600',          dot: 'bg-red-400'      },
+  'Reprogramada':           { badge: 'bg-gray-100 text-gray-500',       dot: 'bg-gray-400'     },
 }
+const ESTADOS_AUD = Object.keys(ESTADO_AUD)
+
+// Hora vacía o 00:00 = sin hora (nunca mostrar 00:00)
+function normHora(h) {
+  const v = (h || '').slice(0, 5)
+  return !v || v === '00:00' ? '' : v
+}
+const fmtHora = h => normHora(h) || 'Sin hora'
+const fmtFechaCL = f => (f ? f.split('-').reverse().join('-') : '')
 
 const ABOGADAS = [
   { key: 'MT', nombre: 'Macarena', bg: 'bg-blue-100',    text: 'text-blue-700',    dot: 'bg-blue-500'    },
@@ -39,7 +50,7 @@ function mapRow(row) {
     created_at:     row.created_at,
     tipo:           row.tipo           || '',
     fecha:          row.fecha          || '',
-    hora:           row.hora           || '',
+    hora:           normHora(row.hora),
     tribunal:       row.tribunal       || '',
     sala:           row.sala           || '',
     estado:         row.estado         || 'Programada',
@@ -50,6 +61,7 @@ function mapRow(row) {
     causa_id:       row.causa_id       || null,
     cliente_id:     row.cliente_id     || null,
     google_event_id: row.google_event_id || null,
+    reprogramada_a: row.reprogramada_a || null,
     // Campos UI-only (no están en la BD)
     asiste:   [],
     minuta:   '',
@@ -61,7 +73,7 @@ function mapToDb(form) {
   return {
     tipo:           form.tipo           || null,
     fecha:          form.fecha          || null,
-    hora:           form.hora           || null,
+    hora:           normHora(form.hora) || null,
     tribunal:       form.tribunal       || null,
     sala:           form.sala           || null,
     estado:         form.estado         || 'Programada',
@@ -434,13 +446,13 @@ function DateBlock({ fecha, hora }) {
       )}
       <span className={`text-[26px] font-bold leading-none ${s.num}`}>{dia}</span>
       <span className={`text-[9px] uppercase mt-0.5 font-medium ${s.sub}`}>{mes}</span>
-      <span className={`text-[10px] mt-1.5 ${s.sub}`}>{hora}</span>
+      <span className={`text-[10px] mt-1.5 ${s.sub} ${normHora(hora) ? '' : 'italic'}`}>{fmtHora(hora)}</span>
     </div>
   )
 }
 
 // ── CardAudiencia ─────────────────────────────────────────────────────────────
-function CardAudiencia({ audiencia: aud, onUpdate, onDeleteRequest }) {
+function CardAudiencia({ audiencia: aud, onUpdate, onDeleteRequest, reprogramadaA }) {
   const [expanded, setExpanded] = useState(false)
   const navigate = useNavigate()
 
@@ -452,7 +464,7 @@ function CardAudiencia({ audiencia: aud, onUpdate, onDeleteRequest }) {
     navigate('/clientes')
   }
   const { indicator } = getDayInfo(aud.fecha)
-  const isInactiva    = aud.estado !== 'Programada'
+  const isInactiva    = !['Programada', 'Pendiente de resultado'].includes(aud.estado)
   const eStyles       = ESTADO_AUD[aud.estado] || ESTADO_AUD['Programada']
 
   return (
@@ -498,6 +510,11 @@ function CardAudiencia({ audiencia: aud, onUpdate, onDeleteRequest }) {
             <span className="truncate">{aud.tribunal}</span>
             {aud.sala && <><span>·</span><span className="flex-shrink-0">{aud.sala}</span></>}
           </div>
+          {aud.estado === 'Reprogramada' && reprogramadaA && (
+            <span className="text-[11px] text-gray-500">
+              Reprogramada al {fmtFechaCL(reprogramadaA.fecha)} · {fmtHora(reprogramadaA.hora)}
+            </span>
+          )}
         </div>
 
         {/* Badges + expand */}
@@ -1024,10 +1041,11 @@ function ImportarCalendarModal({ clientes, onImportar, onCerrar }) {
 
                 <button
                   onClick={() => handleImportar(ev)}
-                  disabled={importando[ev.id]}
+                  disabled={importando[ev.id] || !sel.causa_id}
+                  title={!sel.causa_id ? 'Selecciona la causa para importar' : undefined}
                   className="w-full py-2 text-xs font-medium text-white rounded-lg transition-colors disabled:opacity-50"
                   style={{ backgroundColor: '#2570BA' }}>
-                  {importando[ev.id] ? 'Importando…' : 'Importar como audiencia'}
+                  {importando[ev.id] ? 'Importando…' : sel.causa_id ? 'Importar como audiencia' : 'Selecciona la causa para importar'}
                 </button>
               </div>
             )
@@ -1256,9 +1274,7 @@ function FormAudiencia({ inicial, clientes, onGuardar, onCancelar, guardando }) 
               onChange={e => set('estado', e.target.value)}
               className={inputCls}
             >
-              <option>Programada</option>
-              <option>Realizada</option>
-              <option>Suspendida</option>
+              {ESTADOS_AUD.map(e => <option key={e}>{e}</option>)}
             </select>
           </div>
 
@@ -1276,7 +1292,12 @@ function FormAudiencia({ inicial, clientes, onGuardar, onCancelar, guardando }) 
         </form>
 
         {/* Footer */}
-        <div className="flex justify-end gap-2 px-6 py-4 border-t border-gray-100 bg-gray-50/60">
+        <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-gray-100 bg-gray-50/60">
+          {(!form.causa_id || !form.fecha) && (
+            <span className="mr-auto text-[11px] text-gray-400">
+              Falta {[!form.causa_id && 'causa', !form.fecha && 'fecha'].filter(Boolean).join(' y ')} (obligatorio)
+            </span>
+          )}
           <button
             type="button"
             onClick={onCancelar}
@@ -1286,7 +1307,8 @@ function FormAudiencia({ inicial, clientes, onGuardar, onCancelar, guardando }) 
           </button>
           <button
             onClick={() => onGuardar(form)}
-            disabled={guardando || !form.fecha}
+            disabled={guardando || !form.fecha || !form.causa_id}
+            title={!form.causa_id || !form.fecha ? 'Causa y fecha son obligatorias' : undefined}
             className="inline-flex items-center gap-2 text-xs bg-[#2570BA] text-white px-5 py-2 rounded-xl hover:bg-[#2570BA]/90 transition-colors font-medium disabled:opacity-50"
           >
             {guardando && <Loader2 size={12} className="animate-spin" />}
@@ -1333,6 +1355,8 @@ export default function Audiencias() {
   const fetchAudiencias = useCallback(async () => {
     setCargando(true)
     setError(null)
+    // Programada → Pendiente de resultado si ya pasó la fecha/hora (también corre cada hora con pg_cron)
+    await supabase.rpc('marcar_audiencias_pendientes').then(() => {}, () => {})
     const { data, error: err } = await supabase
       .from('audiencias')
       .select('*')
@@ -1380,6 +1404,10 @@ export default function Audiencias() {
   // persist=true → guarda en BD; persist=false → solo actualiza estado local (UI-only)
   const handleUpdate = useCallback(async (id, cambios, persist = true) => {
     const currentAud = audienciasRef.current.find(a => a.id === id)
+    // Registrar resultado = audiencia realizada (nunca automático por fecha)
+    if (persist && (cambios.resultado || '').trim() && ['Programada', 'Pendiente de resultado'].includes(currentAud?.estado)) {
+      cambios = { ...cambios, estado: 'Realizada' }
+    }
     setAudiencias(prev => prev.map(a => a.id === id ? { ...a, ...cambios } : a))
     if (!persist) return
 
@@ -1420,6 +1448,10 @@ export default function Audiencias() {
 
   // ── Crear audiencia ──
   const handleCrear = useCallback(async (form) => {
+    if (!form.causa_id || !form.fecha) {
+      alert('Para guardar la audiencia indica la causa y la fecha.')
+      return
+    }
     setGuardando(true)
     const payload = mapToDb(form)
     const { data, error: err } = await supabase
@@ -1462,12 +1494,27 @@ export default function Audiencias() {
   // ── Métricas ──
   const hoy         = audiencias.filter(a => a.fecha === TODAY).length
   const semana      = audiencias.filter(a => a.fecha >= TODAY && a.fecha <= SEMANA_FIN).length
-  const programadas = audiencias.filter(a => a.estado === 'Programada').length
+  const programadas = audiencias.filter(a => a.estado === 'Programada' && a.fecha >= TODAY).length
   const realizadas  = audiencias.filter(a => a.estado === 'Realizada').length
+
+  // Audiencias sin causa ni cliente no van al listado general (van a "sin vincular")
+  const vinculadas = useMemo(() => audiencias.filter(a => a.causa_id || a.cliente_id), [audiencias])
+  const audPorId   = useMemo(() => Object.fromEntries(audiencias.map(a => [a.id, a])), [audiencias])
+
+  // Bloque aparte: pasaron y no tienen resultado
+  const sinResultado = useMemo(() =>
+    vinculadas
+      .filter(a => a.estado === 'Pendiente de resultado')
+      .sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.hora || '').localeCompare(a.hora || '')),
+    [vinculadas])
+  const [sinResultadoOpen, setSinResultadoOpen] = useState(true)
 
   // ── Filtrado + orden ──
   const filtered = useMemo(() => {
-    let r = audiencias
+    // Las "Pendiente de resultado" viven en su bloque, salvo que se filtren explícitamente
+    let r = filtroEstado === 'Pendiente de resultado'
+      ? vinculadas
+      : vinculadas.filter(a => a.estado !== 'Pendiente de resultado')
 
     if (busqueda.trim()) {
       const q = busqueda.toLowerCase()
@@ -1492,7 +1539,7 @@ export default function Audiencias() {
       b.fecha.localeCompare(a.fecha) || (b.hora || '').localeCompare(a.hora || '')
     )
     return [...upcoming, ...past]
-  }, [audiencias, busqueda, filtroEstado, filtroFecha])
+  }, [vinculadas, busqueda, filtroEstado, filtroFecha])
 
   const hayFiltros = busqueda || filtroEstado !== 'Todas' || filtroFecha !== 'Todas'
 
@@ -1510,7 +1557,7 @@ export default function Audiencias() {
         <div>
           <h1 className="text-xl font-bold text-[#1a2e4a]">Audiencias</h1>
           <p className="text-xs text-gray-400 mt-0.5">
-            {cargando ? 'Cargando...' : `${audiencias.length} audiencias registradas`}
+            {cargando ? 'Cargando...' : `${vinculadas.length} audiencias registradas`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -1554,7 +1601,7 @@ export default function Audiencias() {
             >
               <AlertTriangle size={14} className="text-amber-500 flex-shrink-0" />
               <span className="text-[13px] font-semibold text-amber-800">
-                {sinVincular.length} audiencia{sinVincular.length !== 1 ? 's' : ''} sin vincular — llegaron del reporte pero no se encontró la causa
+                {sinVincular.length} audiencia{sinVincular.length !== 1 ? 's' : ''} sin vincular — no se encontró la causa
               </span>
               <ChevronDown size={14} className={`ml-auto text-amber-400 transition-transform ${bandejaOpen ? 'rotate-180' : ''}`} />
             </button>
@@ -1570,7 +1617,7 @@ export default function Audiencias() {
                         {sv.cliente_texto && <span className="font-medium">{sv.cliente_texto} · </span>}
                         RIT: {sv.rit_raw || 'no informado'} · {sv.tribunal || 'sin tribunal'}
                       </p>
-                      <p className="text-[10px] text-amber-600 mt-0.5">Reporte {sv.reporte_fecha}</p>
+                      <p className="text-[10px] text-amber-600 mt-0.5">{sv.origen || 'Reporte PJUD'} · {fmtFechaCL(sv.reporte_fecha)}</p>
                     </div>
                     <button
                       onClick={() => resolverSinVincular(sv.id)}
@@ -1586,6 +1633,33 @@ export default function Audiencias() {
 
         {!cargando && !error && (
           <>
+            {/* ── Audiencias sin resultado registrado ── */}
+            {sinResultado.length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 overflow-hidden">
+                <button
+                  onClick={() => setSinResultadoOpen(v => !v)}
+                  className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left hover:bg-amber-100/60 transition-colors"
+                >
+                  <AlertCircle size={14} className="text-amber-500 flex-shrink-0" />
+                  <span className="text-[13px] font-semibold text-amber-800">Audiencias sin resultado registrado</span>
+                  <span className="text-[11px] font-semibold bg-amber-200/70 text-amber-800 px-2 py-0.5 rounded-full">{sinResultado.length}</span>
+                  <ChevronDown size={14} className={`ml-auto text-amber-400 transition-transform ${sinResultadoOpen ? 'rotate-180' : ''}`} />
+                </button>
+                {sinResultadoOpen && (
+                  <div className="border-t border-amber-200 p-3 space-y-2">
+                    {sinResultado.map(aud => (
+                      <CardAudiencia
+                        key={aud.id}
+                        audiencia={aud}
+                        onUpdate={handleUpdate}
+                        onDeleteRequest={a => setDeleteTarget({ id: a.id, name: `${a.tipo || 'audiencia'} · ${a.cliente_nombre}` })}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Métricas */}
             <div className="flex gap-3">
               <MetricCard
@@ -1633,7 +1707,7 @@ export default function Audiencias() {
 
               {/* Estado */}
               {[
-                { lbl: 'Estado', val: filtroEstado, set: setFiltroEstado, opts: ['Todas', 'Programada', 'Realizada', 'Suspendida'] },
+                { lbl: 'Estado', val: filtroEstado, set: setFiltroEstado, opts: ['Todas', ...ESTADOS_AUD] },
                 { lbl: 'Fecha',  val: filtroFecha,  set: setFiltroFecha,  opts: ['Todas', 'Hoy', 'Esta semana', 'Próximas', 'Pasadas'] },
               ].map(({ lbl, val, set, opts }) => (
                 <div key={lbl} className="relative">
@@ -1677,6 +1751,7 @@ export default function Audiencias() {
                   <CardAudiencia
                     key={aud.id}
                     audiencia={aud}
+                    reprogramadaA={aud.reprogramada_a ? audPorId[aud.reprogramada_a] : null}
                     onUpdate={handleUpdate}
                     onDeleteRequest={a => setDeleteTarget({ id: a.id, name: `${a.tipo || 'audiencia'} · ${a.cliente_nombre}` })}
                   />

@@ -58,7 +58,7 @@ serve(async () => {
     .select('tipo, fecha, hora, tribunal, sala, cliente_nombre, causa_rit, estado')
     .gte('fecha', hoy)
     .lte('fecha', en48h)
-    .neq('estado', 'Suspendida')
+    .eq('estado', 'Programada')           // nunca recordar pasadas, reprogramadas ni suspendidas
     .order('fecha')
     .order('hora')
 

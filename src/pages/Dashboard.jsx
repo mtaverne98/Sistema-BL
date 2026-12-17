@@ -139,8 +139,10 @@ export default function Dashboard() {
   }, [])
 
   const fetchAudiencias = useCallback(async () => {
+    // Programada → Pendiente de resultado si ya pasó (también corre cada hora con pg_cron)
+    await supabase.rpc('marcar_audiencias_pendientes').then(() => {}, () => {})
     const { data } = await supabase.from('audiencias')
-      .select('id, tipo, fecha, hora, tribunal, sala, estado, modalidad, cliente_nombre, causa_rit, google_event_id')
+      .select('id, tipo, fecha, hora, tribunal, sala, estado, modalidad, cliente_nombre, causa_rit, google_event_id, causa_id, cliente_id')
     if (data) setAudiencias(data)
   }, [])
 
@@ -263,7 +265,12 @@ export default function Dashboard() {
     return d.toISOString().slice(0, 10)
   })()
 
-  const audienciasEstaSemanaCnt = audiencias.filter(a => {
+  // Solo audiencias vigentes: vinculadas a causa/cliente y no reprogramadas/suspendidas
+  const audVigentes = audiencias.filter(a =>
+    (a.causa_id || a.cliente_id) && !['Reprogramada', 'Suspendida'].includes(a.estado))
+  const audSinResultadoCnt = audVigentes.filter(a => a.estado === 'Pendiente de resultado').length
+
+  const audienciasEstaSemanaCnt = audVigentes.filter(a => {
     const f = toIsoDate(a.fecha)
     return f >= today && f <= thisWeekEnd
   }).length
@@ -282,7 +289,7 @@ export default function Dashboard() {
   // ── Panel "Hoy" ────────────────────────────────────────────────────────────
   const audHoy = useMemo(() =>
     audiencias
-      .filter(a => toIsoDate(a.fecha) === today)
+      .filter(a => toIsoDate(a.fecha) === today && (a.causa_id || a.cliente_id) && !['Reprogramada', 'Suspendida'].includes(a.estado))
       .sort((a, b) => (a.hora || '').localeCompare(b.hora || '')),
     [audiencias, today])
 
@@ -303,7 +310,7 @@ export default function Dashboard() {
   // ── próximas audiencias (reales, ordenadas) ─────────────────────────────────
   const proximasAudiencias = useMemo(() =>
     audiencias
-      .filter(a => toIsoDate(a.fecha) >= today)
+      .filter(a => toIsoDate(a.fecha) >= today && a.estado === 'Programada' && (a.causa_id || a.cliente_id))
       .sort((a, b) => (toIsoDate(a.fecha) + (a.hora || '')).localeCompare(toIsoDate(b.fecha) + (b.hora || '')))
       .slice(0, 6),
     [audiencias, today])
@@ -562,7 +569,9 @@ export default function Dashboard() {
                       </span>
                       <div className="flex items-center gap-1 mt-1 justify-end">
                         <Clock size={9} className="text-gray-300" />
-                        <span className="text-[10px] text-gray-400 tabular-nums">{a.hora}</span>
+                        <span className={`text-[10px] text-gray-400 tabular-nums ${a.hora && !a.hora.startsWith('00:00') ? '' : 'italic'}`}>
+                          {a.hora && !a.hora.startsWith('00:00') ? a.hora.slice(0, 5) : 'Sin hora'}
+                        </span>
                       </div>
                     </div>
                     <div className="flex-1 min-w-0">
@@ -591,6 +600,14 @@ export default function Dashboard() {
                 </div>
               ))}
             </div>
+            {audSinResultadoCnt > 0 && (
+              <button onClick={() => navigate('/audiencias')}
+                className="w-full flex items-center gap-2 px-5 py-2.5 border-t border-amber-100 bg-amber-50/70 hover:bg-amber-50 text-left transition-colors">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 flex-shrink-0" />
+                <span className="text-[11px] font-medium text-amber-800">Audiencias sin resultado registrado</span>
+                <span className="ml-auto text-[10px] font-semibold bg-amber-200/70 text-amber-800 px-1.5 py-0.5 rounded-full">{audSinResultadoCnt}</span>
+              </button>
+            )}
           </div>
 
           {/* Tareas pendientes */}

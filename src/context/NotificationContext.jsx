@@ -73,7 +73,9 @@ export function NotificationProvider({ children }) {
         .select('id, titulo, fecha_vencimiento, estado, cliente_nombre')
         .eq('estado', 'Activo'),
       supabase.from('audiencias')
-        .select('id, tipo, fecha, causa_rit, cliente_nombre'),
+        .select('id, tipo, fecha, causa_rit, cliente_nombre, estado')
+        .eq('estado', 'Programada')
+        .gte('fecha', new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Santiago' })),
       supabase.from('tareas')
         .select('id, titulo, fecha_vencimiento, estado')
         .neq('estado', 'Completada'),

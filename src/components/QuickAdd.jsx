@@ -80,14 +80,27 @@ async function saveEntity(type, form) {
       return data
     }
     case 'audiencia': {
+      // Causa obligatoria: si no viene del contexto, se busca por RIT/RUC exacto
+      let causa = null
+      if (form.causa_id) {
+        const { data: c } = await supabase.from('causas').select('id, rit, ruc, cliente_id, cliente_nombre').eq('id', form.causa_id).maybeSingle()
+        causa = c
+      } else if (trim(form.causa_rit)) {
+        const rit = trim(form.causa_rit)
+        const { data: cs } = await supabase.from('causas').select('id, rit, ruc, cliente_id, cliente_nombre').or(`rit.eq.${rit},ruc.eq.${rit}`)
+        if ((cs || []).length === 1) causa = cs[0]
+      }
+      if (!causa) throw new Error('No encontré la causa. Indica un RIT/RUC exacto o crea la audiencia desde la causa.')
+      const hora = (form.hora || '').slice(0, 5)
       const { data, error } = await supabase.from('audiencias').insert({
         tipo:           trim(form.tipo),
         fecha:          form.fecha,
-        hora:           form.hora     || null,
+        hora:           hora && hora !== '00:00' ? hora : null,
         tribunal:       trim(form.tribunal) || null,
-        causa_rit:      form.causa_rit || null,
-        causa_id:       form.causa_id  || null,
-        cliente_nombre: form.cliente_nombre || null,
+        causa_rit:      causa.rit || causa.ruc || form.causa_rit || null,
+        causa_id:       causa.id,
+        cliente_id:     causa.cliente_id || null,
+        cliente_nombre: causa.cliente_nombre || form.cliente_nombre || null,
         estado:         'Programada',
       }).select().single()
       if (error) throw error
@@ -444,7 +457,7 @@ function isFormValid(type, form) {
   const t = s => (s || '').trim().length > 0
   switch (type) {
     case 'tarea':     return t(form.titulo)
-    case 'audiencia': return t(form.tipo) && t(form.fecha)
+    case 'audiencia': return t(form.tipo) && t(form.fecha) && (form.causa_id || t(form.causa_rit))
     case 'plazo':     return t(form.titulo) && t(form.fecha_vencimiento)
     case 'reunion':   return t(form.tipo) && t(form.fecha)
     case 'causa':     return t(form.cliente_nombre)

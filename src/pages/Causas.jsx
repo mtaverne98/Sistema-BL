@@ -357,6 +357,25 @@ const ACCION_STYLES_C = {
 
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+// Estados de audiencia (distintos de los de la causa)
+const AUD_ESTADO_STYLES = {
+  'Programada':             { badge: 'bg-blue-50 text-blue-600',       dot: 'bg-blue-400'    },
+  'Pendiente de resultado': { badge: 'bg-amber-50 text-amber-700',     dot: 'bg-amber-400'   },
+  'Realizada':              { badge: 'bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' },
+  'Suspendida':             { badge: 'bg-red-50 text-red-600',         dot: 'bg-red-400'     },
+  'Reprogramada':           { badge: 'bg-gray-100 text-gray-500',      dot: 'bg-gray-400'    },
+}
+function AudEstadoBadge({ estado }) {
+  const s = AUD_ESTADO_STYLES[estado] ?? AUD_ESTADO_STYLES['Programada']
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full ${s.badge}`}>
+      <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${s.dot}`} />
+      {estado}
+    </span>
+  )
+}
+const audHora = h => (h && !h.startsWith('00:00') ? h.slice(0, 5) : 'Sin hora')
+
 function EstadoBadge({ estado }) {
   const s = ESTADO_STYLES[estado] ?? ESTADO_STYLES['Abierta']
   return (
@@ -1405,6 +1424,7 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
 
   // Data states
   const [audiencias,    setAudiencias]    = useState([])
+  const [audLog,        setAudLog]        = useState([])
   const [tareas,        setTareas]        = useState([])
   const [plazos,        setPlazos]        = useState([])
   const [pjudRows,      setPjudRows]      = useState([])
@@ -1612,8 +1632,11 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
       supabase.from('audiencias').select('*').eq('causa_id', causa.id).order('fecha', { ascending: false }),
       supabase.from('tareas').select('*').eq('causa_id', causa.id).order('fecha_vencimiento'),
       supabase.from('plazos').select('*').eq('causa_id', causa.id).order('fecha_vencimiento'),
-    ]).then(([{ data: a }, { data: t }, { data: p }]) => {
+      supabase.from('audiencias_log').select('id, created_at, audiencia_id, tipo_cambio, detalle, origen')
+        .eq('causa_id', causa.id).neq('tipo_cambio', 'creada').order('created_at', { ascending: false }),
+    ]).then(([{ data: a }, { data: t }, { data: p }, { data: al }]) => {
       setAudiencias(a ?? [])
+      setAudLog(al ?? [])
       setTareas(t ?? [])
       setPlazos(p ?? [])
       setLoadingBase(false)
@@ -2092,7 +2115,7 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
   }
 
   const proxAudiencia = audiencias
-    .filter(a => a.fecha >= TODAY_C)
+    .filter(a => a.fecha >= TODAY_C && (a.estado ?? 'Programada') === 'Programada')
     .sort((a, b) => a.fecha.localeCompare(b.fecha))[0]
   const proxPlazo = plazos
     .filter(p => p.fecha_vencimiento >= TODAY_C && p.estado !== 'Vencido')
@@ -2288,7 +2311,7 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
                 <Calendar size={10} className="text-purple-400 flex-shrink-0" />
                 <span className="text-[11px] font-medium text-purple-700">
                   {fmtFechaCausa(proxAudiencia.fecha)}
-                  {proxAudiencia.hora ? ` · ${proxAudiencia.hora}` : ''}
+                  {` · ${audHora(proxAudiencia.hora)}`}
                 </span>
               </button>
             )}
@@ -2418,7 +2441,7 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
           const weekLabel = `Semana ${weekNum} · ${fmtDay(mon)} – ${fmtDay(sun)}`
 
           // Derived data
-          const proxAud       = audiencias.filter(a => a.fecha >= TODAY_C).sort((a,b)=>a.fecha.localeCompare(b.fecha))[0] ?? null
+          const proxAud       = audiencias.filter(a => a.fecha >= TODAY_C && (a.estado ?? 'Programada') === 'Programada').sort((a,b)=>a.fecha.localeCompare(b.fecha))[0] ?? null
           const audDias       = proxAud ? Math.round((new Date(proxAud.fecha+'T00:00:00')-new Date(TODAY_C+'T00:00:00'))/86400000) : null
           const proxPlazo     = plazos.filter(p=>p.fecha_vencimiento>=TODAY_C&&p.estado==='Activo').sort((a,b)=>a.fecha_vencimiento.localeCompare(b.fecha_vencimiento))[0]??null
           const tareasPendList= tareas.filter(t=>t.estado!=='Completada').sort((a,b)=>{
@@ -2440,7 +2463,8 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
             ...segRows.map(r=>({id:`seg-${r.id}`,type:'seguimiento',date:r.fecha_revision??r.fecha,primary:r.por_hacer||r.nota||'—',secondary:r.que_se_hizo,notas:r.notas??r.nota,raw:r})),
             ...siauRows.map(r=>({id:`siau-${r.id}`,type:'siau',date:r.fecha,primary:r.solicitud||r.folio||'—',secondary:r.estado,folio:r.folio,raw:r})),
             ...pjudRows.map(r=>({id:`pjud-${r.id}`,type:'pjud',date:r.fecha,primary:r.solicitud||r.folio||'—',secondary:r.estado,folio:r.folio,raw:r})),
-            ...audiencias.map(a=>({id:`aud-${a.id}`,type:'audiencia',date:a.fecha,primary:a.tipo||'Audiencia',secondary:a.hora,raw:a})),
+            ...audiencias.map(a=>({id:`aud-${a.id}`,type:'audiencia',date:a.fecha,primary:a.tipo||'Audiencia',secondary:`${audHora(a.hora)} · ${a.estado||'Programada'}`,raw:a})),
+            ...audLog.map(l=>({id:`audlog-${l.id}`,type:'audiencia',date:l.created_at?.slice(0,10),primary:l.detalle||l.tipo_cambio,secondary:l.origen,raw:l})),
             ...tareas.map(t=>({id:`tar-${t.id}`,type:'tarea',date:t.fecha_vencimiento||t.created_at?.slice(0,10),primary:t.titulo,secondary:t.estado,raw:t})),
           ].sort((a,b)=>{ if(!a.date&&!b.date)return 0; if(!a.date)return 1; if(!b.date)return -1; return b.date.localeCompare(a.date) })
           const filteredTl = tlFilter==='Todo' ? allItems : allItems.filter(i=>i.type===tlFilter)
@@ -3579,12 +3603,12 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
                   }`}>
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <p className="text-[13px] font-semibold text-gray-900">{a.tipo ?? 'Audiencia'}</p>
-                      <EstadoBadge estado={a.estado ?? 'Próxima'} />
+                      <AudEstadoBadge estado={a.estado ?? 'Programada'} />
                     </div>
                     <div className="flex items-center gap-4 text-[11px] text-gray-500 flex-wrap">
                       <span className="flex items-center gap-1.5">
                         <Clock size={10} className="text-gray-300" />
-                        {formatFecha(a.fecha)}{a.hora ? ` · ${a.hora}` : ''}
+                        {formatFecha(a.fecha)} · {audHora(a.hora)}
                       </span>
                       {a.tribunal && <span>{a.tribunal}</span>}
                       {a.sala && <span>Sala {a.sala}</span>}
@@ -3592,6 +3616,12 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
                         <span className="bg-gray-100 px-1.5 py-0.5 rounded-full">{a.modalidad}</span>
                       )}
                     </div>
+                    {a.estado === 'Reprogramada' && a.reprogramada_a && (() => {
+                      const nueva = audiencias.find(x => x.id === a.reprogramada_a)
+                      return nueva ? (
+                        <p className="text-[11px] text-gray-500 mt-1.5">Reprogramada al {formatFecha(nueva.fecha)} · {audHora(nueva.hora)}</p>
+                      ) : null
+                    })()}
                     {a.notas && <p className="text-[11px] text-gray-500 mt-2 leading-snug">{a.notas}</p>}
                   </div>
                 ))}
