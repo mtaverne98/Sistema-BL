@@ -1136,6 +1136,95 @@ function CausaGroupRow({ causa, metaRows, records, isLoading, isExpanded, onTogg
   )
 }
 
+// ── Bandeja: respuestas SIAU llegadas por Gmail sin causa ─────────────────────
+function BandejaSinVincular({ allCausas, onVinculada }) {
+  const [filas,   setFilas]   = useState([])
+  const [open,    setOpen]    = useState(true)
+  const [sel,     setSel]     = useState({})      // {siauId: causaId}
+  const [saving,  setSaving]  = useState(null)
+  const [err,     setErr]     = useState(null)
+
+  useEffect(() => {
+    supabase.from('siau').select('*')
+      .is('causa_id', null).eq('origen', 'Gmail auto')
+      .order('created_at', { ascending: false })
+      .then(({ data }) => setFilas(data || []))
+  }, [])
+
+  async function vincular(fila) {
+    const causaId = sel[fila.id]
+    if (!causaId) return
+    setSaving(fila.id); setErr(null)
+    const { data, error } = await supabase.functions.invoke('siau-gmail-sync', {
+      body: { accion: 'vincular', siau_id: fila.id, causa_id: causaId },
+    })
+    setSaving(null)
+    if (error || data?.error) { setErr(data?.error || error.message); return }
+    setFilas(prev => prev.filter(f => f.id !== fila.id))
+    onVinculada(causaId, { ...fila, causa_id: causaId })
+  }
+
+  if (!filas.length) return null
+  const fmt = iso => iso ? iso.split('-').reverse().join('-') : '—'
+
+  return (
+    <div className="max-w-3xl mb-5 rounded-xl border border-[#f5d9a8] bg-[#fef3e2] overflow-hidden">
+      <button onClick={() => setOpen(v => !v)}
+        className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left hover:bg-[#fdebcf] transition-colors">
+        <AlertCircle size={14} className="text-[#C8862B] flex-shrink-0"/>
+        <span className="text-[13px] font-semibold text-[#8a5a17]">
+          SIAU sin vincular ({filas.length}) — llegaron por Gmail y el RUC no calza con ninguna causa
+        </span>
+        <ChevronDown size={14} className={`ml-auto text-[#C8862B] transition-transform ${open ? 'rotate-180' : ''}`}/>
+      </button>
+      {open && (
+        <div className="border-t border-[#f5d9a8] divide-y divide-[#f5d9a8] bg-white">
+          {err && <p className="px-4 py-2 text-[11px] text-[#C0392B]">⚠ {err}</p>}
+          {filas.map(f => (
+            <div key={f.id} className="px-4 py-3 space-y-2">
+              <div className="flex items-start gap-3">
+                <div className="flex-1 min-w-0">
+                  <p className="text-[12px] font-semibold text-gray-800">
+                    {f.tipo_solicitud || 'Solicitud'}
+                  </p>
+                  <p className="text-[11px] text-gray-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                    <span>RUC {f.causa_ruc || 'no informado'}</span>
+                    <span>· folio {f.folio || 's/n'}</span>
+                    <span>· ingreso {fmt(f.fecha)}</span>
+                    <span>· respuesta {fmt(f.fecha_respuesta)}</span>
+                  </p>
+                  {f.notas && <p className="text-[11px] text-[#2570BA] mt-0.5">{f.notas}</p>}
+                  {f.respuesta && (
+                    <p className="text-[11px] text-gray-600 mt-1 line-clamp-2">{f.respuesta}</p>
+                  )}
+                </div>
+                <EstadoBadge estado={f.estado}/>
+              </div>
+              <div className="flex items-center gap-2">
+                <select value={sel[f.id] || ''}
+                  onChange={e => setSel(p => ({ ...p, [f.id]: e.target.value }))}
+                  className="flex-1 max-w-md text-[12px] border border-[#E3E7EC] rounded-lg px-2 py-1.5 bg-white outline-none focus:border-[#2570BA]">
+                  <option value="">Asignar a causa…</option>
+                  {allCausas.map(c => (
+                    <option key={c.id} value={c.id}>
+                      {c.cliente_nombre || 'Sin cliente'} · {c.ruc ? `RUC ${c.ruc}` : c.rit ? `RIT ${c.rit}` : c.materia || ''}
+                    </option>
+                  ))}
+                </select>
+                <button onClick={() => vincular(f)} disabled={!sel[f.id] || saving === f.id}
+                  className="flex items-center gap-1 text-[11px] font-semibold bg-[#2570BA] text-white px-3 py-1.5 rounded-lg disabled:opacity-40">
+                  {saving === f.id ? <Loader2 size={12} className="animate-spin"/> : <Check size={12}/>}
+                  Vincular
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── Main ──────────────────────────────────────────────────────────────────────
 export default function SIAU() {
   const navigate  = useNavigate()
@@ -1255,6 +1344,13 @@ export default function SIAU() {
     setMetaRows(prev => [{ id: newReg.id, causa_id: cid, estado: newReg.estado }, ...prev])
     setExpandedIds(prev => { const n = new Set(prev); n.add(cid); return n })
     loadedRef.current.add(cid)
+  }, [])
+
+  // Desde la bandeja "SIAU sin vincular": la fila pasa a su causa
+  const handleVinculada = useCallback((causaId, fila) => {
+    setMetaRows(prev => [{ id: fila.id, causa_id: causaId, estado: fila.estado, fecha: fila.fecha, respuesta: fila.respuesta }, ...prev])
+    loadedRef.current.delete(causaId)
+    setRecordsMap(prev => { const n = { ...prev }; delete n[causaId]; return n })
   }, [])
 
   const handleDeleteReg = useCallback((id) => {
@@ -1400,6 +1496,7 @@ export default function SIAU() {
 
       {/* List */}
       <div className="flex-1 overflow-y-auto px-6 py-5 fab-clear">
+        {!cargando && <BandejaSinVincular allCausas={allCausas} onVinculada={handleVinculada}/>}
         {cargando ? (
           <div className="flex items-center justify-center py-20">
             <Loader2 size={24} className="animate-spin text-gray-300"/>

@@ -103,7 +103,7 @@ export function NotificationProvider({ children }) {
     setDbNotifs(data || [])
   }
 
-  async function marcarLeidaDb(id: string) {
+  async function marcarLeidaDb(id) {
     await supabase.from('notificaciones').update({ leida: true }).eq('id', id)
     setDbNotifs(prev => prev.filter(n => n.id !== id))
   }
@@ -123,13 +123,13 @@ export function NotificationProvider({ children }) {
     const channel = supabase
       .channel('notificaciones-realtime')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notificaciones' }, (payload) => {
-        const n = payload.new as Record<string, unknown>
+        const n = payload.new
         setDbNotifs(prev => [n, ...prev].slice(0, 30))
         // Notificación de escritorio inmediata
         if (permission === 'granted') {
           try {
-            const notif = new Notification('Sistema BL — ' + (n.titulo as string), {
-              body: n.cuerpo as string ?? '',
+            const notif = new Notification('Sistema BL — ' + n.titulo, {
+              body: n.cuerpo ?? '',
               icon: '/logo.jpg',
               tag: `db-${n.id}`,
             })
