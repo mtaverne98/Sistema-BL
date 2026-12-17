@@ -749,14 +749,43 @@ function ClienteSearchSelect({ clientes, value, onSelect, inputCls }) {
 // ── ImportarCalendarModal ─────────────────────────────────────────────────────
 const TIPOS_AUD = ['Audiencia', 'Preparación JO', 'Formalización', 'Control de detención', 'Juicio oral', 'Cautelar', 'Otro']
 
+// Intenta vincular un evento de GCal a un cliente/causa buscando RIT o nombre
+function matchearEvento(ev, clientes, todasCausas) {
+  const texto = `${ev.titulo} ${ev.descripcion} ${ev.ubicacion}`.toLowerCase()
+
+  // 1. Buscar patrón RIT/ROL en texto (ej: 986-2025, 101966-1-2026)
+  const ritPatterns = texto.match(/\b\d{3,6}-\d{1,2}-?\d{0,4}\b/g) || []
+  for (const p of ritPatterns) {
+    const causa = todasCausas.find(c =>
+      c.rit?.toLowerCase() === p || c.ruc?.toLowerCase().includes(p)
+    )
+    if (causa) {
+      const cliente = clientes.find(c => c.id === causa.cliente_id)
+      return { cliente_id: causa.cliente_id, cliente_nombre: cliente?.nombre || '', causa_id: causa.id, causa_rit: causa.rit || causa.ruc || '', sugerido: true }
+    }
+  }
+
+  // 2. Buscar nombre de cliente (al menos 2 palabras > 3 letras coinciden)
+  for (const cliente of clientes) {
+    const partes = cliente.nombre.toLowerCase().split(/\s+/).filter(p => p.length > 3)
+    const hits = partes.filter(p => texto.includes(p))
+    if (hits.length >= 2 || (partes.length === 1 && hits.length === 1)) {
+      const causasCliente = todasCausas.filter(c => c.cliente_id === cliente.id)
+      return { cliente_id: cliente.id, cliente_nombre: cliente.nombre, causa_id: causasCliente.length === 1 ? causasCliente[0].id : null, causa_rit: causasCliente.length === 1 ? (causasCliente[0].rit || causasCliente[0].ruc || '') : '', sugerido: true }
+    }
+  }
+
+  return null
+}
+
 function ImportarCalendarModal({ clientes, onImportar, onCerrar }) {
   const [cargando, setCargando]       = useState(true)
   const [eventos, setEventos]         = useState([])
-  const [seleccion, setSeleccion]     = useState({}) // { eventId: { tipo, cliente_id, causa_id, cliente_nombre, causa_rit, tribunal, causa_options } }
+  const [seleccion, setSeleccion]     = useState({})
   const [importando, setImportando]   = useState({})
   const [importados, setImportados]   = useState(new Set())
   const [error, setError]             = useState(null)
-  const [causasCache, setCausasCache] = useState({}) // { cliente_id: [causa] }
+  const [causasCache, setCausasCache] = useState({})
 
   useEffect(() => {
     cargarEventos()
@@ -770,8 +799,9 @@ function ImportarCalendarModal({ clientes, onImportar, onCerrar }) {
       const enabled = await isGCalEnabled(supabase)
       if (!enabled) { setError('Google Calendar no está conectado. Ve a Configuración para conectarlo.'); setCargando(false); return }
 
+      // Cargar eventos GCal, ya-importados y todas las causas en paralelo
       const token = await getValidToken()
-      const hoy = new Date().toISOString().split('T')[0]
+      const hoy  = new Date().toISOString().split('T')[0]
       const en60 = new Date(Date.now() + 60 * 86400_000).toISOString().split('T')[0]
       const params = new URLSearchParams({
         timeMin: `${hoy}T00:00:00-03:00`,
@@ -780,18 +810,28 @@ function ImportarCalendarModal({ clientes, onImportar, onCerrar }) {
         orderBy: 'startTime',
         maxResults: '200',
       })
-      const res  = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      const data = await res.json()
-      if (data.error) throw new Error(data.error.message)
+      const [gcalRes, yaImportados, todasCausasRes] = await Promise.all([
+        fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }).then(r => r.json()),
+        supabase.from('audiencias').select('google_event_id').not('google_event_id', 'is', null),
+        supabase.from('causas').select('id, rit, ruc, cliente_id, cliente_nombre').order('rit'),
+      ])
 
-      // Obtener google_event_ids ya importados
-      const { data: yaImportados } = await supabase
-        .from('audiencias').select('google_event_id').not('google_event_id', 'is', null)
-      const yaIds = new Set((yaImportados || []).map(a => a.google_event_id))
+      if (gcalRes.error) throw new Error(gcalRes.error.message)
 
-      const evs = (data.items || [])
+      const yaIds       = new Set((yaImportados.data || []).map(a => a.google_event_id))
+      const todasCausas = todasCausasRes.data || []
+
+      // Pre-poblar cache de causas por cliente
+      const cacheInicial = {}
+      for (const causa of todasCausas) {
+        if (!cacheInicial[causa.cliente_id]) cacheInicial[causa.cliente_id] = []
+        cacheInicial[causa.cliente_id].push(causa)
+      }
+      setCausasCache(cacheInicial)
+
+      const evs = (gcalRes.items || [])
         .filter(e => e.status !== 'cancelled' && !yaIds.has(e.id))
         .map(e => ({
           id:          e.id,
@@ -805,16 +845,20 @@ function ImportarCalendarModal({ clientes, onImportar, onCerrar }) {
         }))
 
       setEventos(evs)
+
       const initSel = {}
       for (const ev of evs) {
+        const match = matchearEvento(ev, clientes, todasCausas)
+        const causasCliente = match?.cliente_id ? (cacheInicial[match.cliente_id] || []) : []
         initSel[ev.id] = {
-          tipo: 'Audiencia',
-          cliente_id: null,
-          causa_id: null,
-          cliente_nombre: '',
-          causa_rit: '',
-          tribunal: ev.ubicacion.split(',')[0]?.trim() || '',
-          causa_options: [],
+          tipo:           'Audiencia',
+          cliente_id:     match?.cliente_id     || null,
+          causa_id:       match?.causa_id        || null,
+          cliente_nombre: match?.cliente_nombre  || '',
+          causa_rit:      match?.causa_rit        || '',
+          tribunal:       ev.ubicacion.split(',')[0]?.trim() || '',
+          causa_options:  causasCliente,
+          sugerido:       match?.sugerido || false,
         }
       }
       setSeleccion(initSel)
@@ -826,13 +870,13 @@ function ImportarCalendarModal({ clientes, onImportar, onCerrar }) {
 
   async function cargarCausas(clienteId, eventId) {
     if (causasCache[clienteId]) {
-      setSeleccion(s => ({ ...s, [eventId]: { ...s[eventId], causa_options: causasCache[clienteId], causa_id: null, causa_rit: '' } }))
+      setSeleccion(s => ({ ...s, [eventId]: { ...s[eventId], causa_options: causasCache[clienteId], causa_id: null, causa_rit: '', sugerido: false } }))
       return
     }
     const { data } = await supabase.from('causas').select('id, rit, ruc, cliente_nombre').eq('cliente_id', clienteId).order('rit')
     const causas = data || []
     setCausasCache(c => ({ ...c, [clienteId]: causas }))
-    setSeleccion(s => ({ ...s, [eventId]: { ...s[eventId], causa_options: causas, causa_id: null, causa_rit: '' } }))
+    setSeleccion(s => ({ ...s, [eventId]: { ...s[eventId], causa_options: causas, causa_id: null, causa_rit: '', sugerido: false } }))
   }
 
   function setSel(eventId, key, val) {
@@ -915,7 +959,13 @@ function ImportarCalendarModal({ clientes, onImportar, onCerrar }) {
                 </div>
 
                 {/* Formulario de mapeo */}
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-100">
+                <div className={`grid grid-cols-2 gap-2 pt-2 border-t ${sel.sugerido ? 'border-blue-100' : 'border-gray-100'}`}>
+                  {sel.sugerido && (
+                    <div className="col-span-2 flex items-center gap-1.5 mb-1">
+                      <span className="text-[10px] font-semibold text-[#2570BA] bg-blue-50 px-2 py-0.5 rounded-full">✦ Auto-detectado</span>
+                      <span className="text-[10px] text-gray-400">Verificá antes de importar</span>
+                    </div>
+                  )}
                   <div>
                     <label className="block text-[10px] text-gray-500 mb-1">Tipo</label>
                     <select value={sel.tipo} onChange={e => setSel(ev.id, 'tipo', e.target.value)}
