@@ -149,7 +149,7 @@ function ItemScratch({ item, onListo, onBorrar, onConvertirTarea, onConvertirAge
         )}
         {item.created_at && !editando && (
           <p className="text-[10px] text-gray-300 mt-0.5">
-            {new Date(item.created_at).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })}
+            {new Date(item.created_at).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' }).replace(/\//g, '-')}
           </p>
         )}
       </div>

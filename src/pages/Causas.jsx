@@ -22,7 +22,6 @@ import InlineField from '../components/InlineField'
 import CargaMasivaModal from '../components/CargaMasivaModal'
 import CopyValue from '../components/CopyValue'
 import { PendientesPanel } from '../components/PendientesPanel'
-import PendientesTab from './Pendientes'
 import { SolicitudesTable } from './SIAU'
 import { MovimientosTable } from './PJUD'
 import useResizableColumns from '../hooks/useResizableColumns'
@@ -2449,10 +2448,6 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
             if(b.prioridad==='Alta'&&a.prioridad!=='Alta')return 1
             return(a.fecha_vencimiento??'9999').localeCompare(b.fecha_vencimiento??'9999')
           })
-          const siauSinResp   = siauRows.filter(r=>!r.respuesta?.trim())
-          const oldestSiauDias= siauSinResp.length>0
-            ? Math.round((new Date(TODAY_C+'T00:00:00')-new Date(siauSinResp[siauSinResp.length-1].fecha+'T00:00:00'))/86400000)
-            : null
           const lastSegFecha  = segRows[0]?.fecha_revision ?? segRows[0]?.fecha
           const lastSegDias   = lastSegFecha
             ? Math.round((new Date(TODAY_C+'T00:00:00')-new Date(lastSegFecha+'T00:00:00'))/86400000)
@@ -3573,12 +3568,32 @@ function CausaView({ causa, onClose, onEdit, onDelete, onUpdate, onNavigateToCli
         )}
 
         {/* PENDIENTES */}
+        {/* Mismos pendientes que la Agenda diaria: agenda_pendientes con causa_id = esta causa */}
         {tab === 'pendientes' && (
-          <div className="px-5 py-4">
-            <PendientesTab
-              causaId={causa.id}
-              causaFija={{ id: causa.id, rit: causa.rit, ruc: causa.ruc, cliente_nombre: causa.cliente_nombre }}
-              mostrarEncabezado={false}
+          <div className="px-3 py-2 max-w-3xl">
+            <PendientesPanel
+              variant="section"
+              simpleMode
+              parents={pendienteParents}
+              childrenByParent={pendChildrenByParent}
+              resolvingIds={resolvingPendIds}
+              input={pendienteInput}
+              onInputChange={setPendienteInput}
+              onAddPendiente={() => handleAddPendiente()}
+              editingId={editingPendId}
+              editDraft={editPendDraft}
+              onEditDraftChange={setEditPendDraft}
+              onToggle={handleTogglePendiente}
+              onUndo={handleUndoPendiente}
+              onStartEdit={p => { setEditingPendId(p.id); setEditPendDraft(p.texto) }}
+              onSaveEdit={handleSaveEditPendiente}
+              onCancelEdit={() => setEditingPendId(null)}
+              addingChildParentId={addingPendChildId}
+              childInput={pendChildInput}
+              onStartAddChild={id => { setAddingPendChildId(id); setPendChildInput('') }}
+              onChildInputChange={setPendChildInput}
+              onAddChild={handleAddPendChild}
+              onCancelAddChild={() => { setAddingPendChildId(null); setPendChildInput('') }}
             />
           </div>
         )}
