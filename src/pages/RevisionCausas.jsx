@@ -888,7 +888,8 @@ export default function RevisionCausas() {
   }
 
   // ── Stats ─────────────────────────────────────────────────────────────────
-  const revisadasCount = rcRows.length
+  // Solo causas vigentes: las revisadas que luego se cerraron no cuentan en el total
+  const revisadasCount = causasActivas.filter(c => revisadasSet.has(c.id)).length
   const totalCausas    = causasActivas.length
   const pctRevisadas   = totalCausas > 0 ? Math.round((revisadasCount / totalCausas) * 100) : 0
 
