@@ -93,6 +93,12 @@ function efectivoEstado(t) {
   return t.estado
 }
 
+// Una tarea en progreso se muestra como tal aunque su fecha haya pasado
+// (sigue contando como vencida y su fecha se ve en rojo).
+function estadoVisible(t) {
+  return t.estado === 'En progreso' ? t.estado : efectivoEstado(t)
+}
+
 function getFechaLabel(f) {
   if (!f) return '—'
   const M = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic']
@@ -140,7 +146,7 @@ function computeGrupos(tareas, groupBy) {
   const order   = []
   const keyOf   = t => {
     if (groupBy === 'Por prioridad')   return t.prioridad
-    if (groupBy === 'Por estado')      return efectivoEstado(t)
+    if (groupBy === 'Por estado')      return estadoVisible(t)
     if (groupBy === 'Por responsable') return t.responsable
     if (groupBy === 'Por causa')       return t.causa_rit || '(sin causa)'
     return 'all'
@@ -152,6 +158,46 @@ function computeGrupos(tareas, groupBy) {
   })
   if (groupBy === 'Por prioridad') order.sort((a,b) => ['Alta','Media','Baja'].indexOf(a) - ['Alta','Media','Baja'].indexOf(b))
   return order.map(k => ({ key:k, label:k, color:'text-gray-600', dot:'bg-gray-400', items:buckets[k] }))
+}
+
+// ── FechaInput ────────────────────────────────────────────────────────────────
+// Guarda recién al salir del campo o con Enter, no con cada dígito. Esc cancela.
+function FechaInput({ value, onCommit, onClose, autoFocus, className }) {
+  const inicial = value || ''
+  const cancelado = useRef(false)
+
+  const handleBlur = e => {
+    const input = e.target
+    const val = input.value
+    // Una fecha a medio escribir (o con año incompleto) no se guarda ni borra la anterior
+    const invalida = input.validity.badInput || (val && !/^[12]\d{3}-/.test(val))
+    if (cancelado.current || invalida) {
+      input.value = ''
+      input.value = inicial
+    } else if (val !== inicial) {
+      onCommit(val || null)
+    }
+    cancelado.current = false
+    onClose?.()
+  }
+
+  return (
+    <input
+      key={inicial}
+      type="date"
+      autoFocus={autoFocus}
+      defaultValue={inicial}
+      className={className}
+      onBlur={handleBlur}
+      onClick={e => e.stopPropagation()}
+      onKeyDown={e => {
+        // Evita los atajos de la fila (Enter abre el panel, espacio completa la tarea)
+        e.stopPropagation()
+        if (e.key === 'Enter')  { e.preventDefault(); e.currentTarget.blur() }
+        if (e.key === 'Escape') { cancelado.current = true; e.currentTarget.blur() }
+      }}
+    />
+  )
 }
 
 // ── TaskRow ───────────────────────────────────────────────────────────────────
@@ -175,7 +221,9 @@ function TaskRow({ tarea, onClick, onToggle, onDeleteRequest, panelOpen, onOpenC
   }
 
   const eE    = efectivoEstado(tarea)
-  const eS    = ESTADO_STYLES[eE]     || ESTADO_STYLES['Pendiente']
+  const eV    = estadoVisible(tarea)
+  const enProgreso = eV === 'En progreso'
+  const eS    = ESTADO_STYLES[eV]     || ESTADO_STYLES['Pendiente']
   const pS    = PRIORIDAD_STYLES[tarea.prioridad] || PRIORIDAD_STYLES['Media']
   const catS  = CATEGORIA_STYLES[tarea.categoria] || CATEGORIA_STYLES['Otro']
   const abo   = ABOGADAS.find(a => a.key === tarea.responsable)
@@ -196,7 +244,9 @@ function TaskRow({ tarea, onClick, onToggle, onDeleteRequest, panelOpen, onOpenC
         if (e.key === ' ')     { e.preventDefault(); onToggle(tarea.id) }
         if (e.key === 'Enter') { e.preventDefault(); onClick(tarea) }
       }}
-      className={`group relative flex items-center gap-3 px-4 py-3.5 border-l-[3px] cursor-pointer transition-all hover:bg-[#f7f9fc] outline-none focus:bg-[#f7f9fc] focus:ring-1 focus:ring-inset focus:ring-[#2570ba]/20 ${pS.border} ${done ? 'opacity-50' : ''}`}
+      className={`group relative flex items-center gap-3 px-4 py-3.5 border-l-[3px] cursor-pointer transition-all outline-none focus:ring-1 focus:ring-inset focus:ring-[#2570ba]/20 ${pS.border} ${
+        enProgreso ? 'bg-[#2570BA]/[0.07] hover:bg-[#2570BA]/[0.11]' : 'hover:bg-[#f7f9fc] focus:bg-[#f7f9fc]'
+      } ${done ? 'opacity-50' : ''}`}
     >
       {/* Checkbox */}
       <button
@@ -241,18 +291,12 @@ function TaskRow({ tarea, onClick, onToggle, onDeleteRequest, panelOpen, onOpenC
 
       {/* Fecha */}
       {editingFecha ? (
-        <input
-          type="date"
+        <FechaInput
           autoFocus
-          defaultValue={tarea.fecha_vencimiento || ''}
-          className="flex-shrink-0 text-[11px] w-16 text-right tabular-nums bg-transparent border-0 border-b border-[#2570ba] outline-none focus:ring-0 p-0 cursor-pointer"
-          onChange={e => {
-            const val = e.target.value || null
-            setEditingFecha(false)
-            if (val !== tarea.fecha_vencimiento) onUpdate(tarea.id, { fecha_vencimiento: val })
-          }}
-          onBlur={() => setEditingFecha(false)}
-          onClick={e => e.stopPropagation()}
+          value={tarea.fecha_vencimiento}
+          onCommit={val => onUpdate(tarea.id, { fecha_vencimiento: val })}
+          onClose={() => setEditingFecha(false)}
+          className="flex-shrink-0 text-[11px] w-[110px] tabular-nums bg-transparent border-0 border-b border-[#2570ba] outline-none focus:ring-0 p-0"
         />
       ) : (
         <span
@@ -289,7 +333,7 @@ function TaskRow({ tarea, onClick, onToggle, onDeleteRequest, panelOpen, onOpenC
           <Edit2 size={12} />
         </button>
         <button
-          onClick={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); setEditingFecha(true) }}
           title="Reagendar"
           className="p-1.5 rounded-lg hover:bg-violet-50 text-gray-300 hover:text-violet-500 transition-colors"
         >
@@ -305,8 +349,8 @@ function TaskRow({ tarea, onClick, onToggle, onDeleteRequest, panelOpen, onOpenC
       </div>
 
       {/* Estado */}
-      <span className={`flex-shrink-0 text-[10px] font-medium px-2.5 py-0.5 rounded-md min-w-[80px] text-center ${eS.badge}`}>
-        {eE}
+      <span className={`flex-shrink-0 text-[10px] font-medium px-2.5 py-0.5 rounded-md min-w-[80px] text-center ${enProgreso ? 'bg-[#2570BA] text-white' : eS.badge}`}>
+        {eV}
       </span>
     </div>
   )
@@ -360,7 +404,7 @@ function PanelTarea({ tarea, onClose, onUpdate, clientesLista, allCausas }) {
   const [draftTitulo, setDraftT]= useState(tarea.titulo)
   const [newSub, setNewSub]     = useState('')
 
-  const eE   = efectivoEstado(tarea)
+  const eE   = estadoVisible(tarea)
   const pS   = PRIORIDAD_STYLES[tarea.prioridad] || PRIORIDAD_STYLES['Media']
   const eS   = ESTADO_STYLES[eE] || ESTADO_STYLES['Pendiente']
   const abo  = ABOGADAS.find(a => a.key === tarea.responsable)
@@ -495,10 +539,10 @@ function PanelTarea({ tarea, onClose, onUpdate, clientesLista, allCausas }) {
                 </div>
                 <div>
                   <p className="text-[9px] font-semibold text-gray-400 uppercase tracking-wider mb-1.5">Fecha límite</p>
-                  <input
-                    type="date"
+                  <FechaInput
+                    key={tarea.id}
                     value={tarea.fecha_vencimiento}
-                    onChange={e => update({ fecha_vencimiento: e.target.value })}
+                    onCommit={val => update({ fecha_vencimiento: val })}
                     className="text-xs text-gray-700 border border-gray-100 rounded-xl px-3 py-1.5 focus:outline-none focus:border-blue-200 bg-gray-50/50 w-full"
                   />
                 </div>
@@ -894,7 +938,7 @@ export default function Tareas() {
         (t.causa_rit      || '').toLowerCase().includes(q)
       )
     }
-    if (fEstado    !== 'Todos')  r = r.filter(t => efectivoEstado(t) === fEstado)
+    if (fEstado    !== 'Todos')  r = r.filter(t => efectivoEstado(t) === fEstado || estadoVisible(t) === fEstado)
     if (fPrioridad !== 'Todas')  r = r.filter(t => t.prioridad  === fPrioridad)
     if (fResp      !== 'Todas')  r = r.filter(t => t.responsable === fResp)
     if (fCategoria !== 'Todas')  r = r.filter(t => t.categoria  === fCategoria)
