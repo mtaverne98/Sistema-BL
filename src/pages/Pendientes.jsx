@@ -539,8 +539,23 @@ function ModalCausa({ initial, causaFija, onSave, onClose }) {
   )
 }
 
+function fechaCL(iso) {
+  return iso ? iso.slice(0, 10).split('-').reverse().join('-') : ''
+}
+
 function EmbebidoCausa({ pendientes, setPendientes, cargando, causaIdProp, causaFija, navigate }) {
   const [modal, setModal] = useState(null)
+  const [expandedId, setExpandedId] = useState(null)
+
+  // Edición inline desde la vista expandida: guarda al instante; si falla, revierte.
+  async function updateCampo(p, patch) {
+    setPendientes(prev => prev.map(x => x.id === p.id ? { ...x, ...patch } : x))
+    const { error } = await supabase.from('pendientes').update(patch).eq('id', p.id)
+    if (error) {
+      console.error('[pendientes] update:', error.message)
+      setPendientes(prev => prev.map(x => x.id === p.id ? p : x))
+    }
+  }
 
   async function handleSave(payload) {
     if (causaIdProp && !payload.causa_id) payload.causa_id = causaIdProp
@@ -576,34 +591,94 @@ function EmbebidoCausa({ pendientes, setPendientes, cargando, causaIdProp, causa
         </button>
       </div>
 
-      {activos.map(p => (
-        <div key={p.id} className="flex items-start gap-3 px-4 py-3 border border-gray-100 rounded-xl bg-white">
-          <button onClick={() => handleToggle(p)}
-            className="mt-0.5 w-4 h-4 flex-shrink-0 rounded border border-gray-300 flex items-center justify-center hover:border-[#2570BA]">
-          </button>
-          <div className="flex-1 min-w-0">
-            <p className="text-xs text-gray-800 leading-relaxed">{p.descripcion}</p>
-            <div className="flex flex-wrap gap-1.5 mt-1.5">
-              <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${CHIP_T[p.tipo] || 'bg-gray-100 text-gray-600'}`}>{p.tipo}</span>
-              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${CHIP_A[p.asignada_a] || 'bg-gray-100 text-gray-600'}`}>{p.asignada_a}</span>
-              {p.fecha_limite && (
-                <span className={`text-[10px] ${p.fecha_limite < today ? 'text-red-500 font-semibold' : 'text-gray-400'}`}>
-                  {p.fecha_limite.split('-').reverse().join('-')}
-                </span>
-              )}
-              {p.link_drive && (
-                <a href={p.link_drive} target="_blank" rel="noreferrer"
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100">
-                  <FileText size={9}/> Drive <ExternalLink size={8}/>
-                </a>
-              )}
+      {activos.map(p => {
+        const abierto = expandedId === p.id
+        return (
+        <div key={p.id}
+          className={`border rounded-xl transition-colors ${
+            abierto ? 'border-gray-200 border-l-[3px] border-l-[#2570BA] bg-[#F5F6F8]' : 'border-gray-100 bg-white hover:border-gray-200'
+          }`}>
+          <div
+            role="button" tabIndex={0}
+            onClick={() => setExpandedId(abierto ? null : p.id)}
+            onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) setExpandedId(abierto ? null : p.id) }}
+            className="flex items-start gap-3 px-4 py-3 cursor-pointer outline-none"
+            title={abierto ? 'Clic para cerrar' : 'Clic para ver el detalle'}>
+            <button onClick={e => { e.stopPropagation(); handleToggle(p) }}
+              className="mt-0.5 w-4 h-4 flex-shrink-0 rounded border border-gray-300 bg-white flex items-center justify-center hover:border-[#2570BA]">
+            </button>
+            <div className="flex-1 min-w-0">
+              <p className={`text-xs text-gray-800 leading-relaxed ${abierto ? 'font-medium' : 'line-clamp-2'}`}>{p.descripcion}</p>
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${CHIP_T[p.tipo] || 'bg-gray-100 text-gray-600'}`}>{p.tipo}</span>
+                <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${CHIP_A[p.asignada_a] || 'bg-gray-100 text-gray-600'}`}>{p.asignada_a}</span>
+                {p.fecha_limite && (
+                  <span className={`text-[10px] ${p.fecha_limite < today ? 'text-red-500 font-semibold' : 'text-gray-400'}`}>
+                    {fechaCL(p.fecha_limite)}
+                  </span>
+                )}
+                {p.link_drive && (
+                  <a href={p.link_drive} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100">
+                    <FileText size={9}/> Drive <ExternalLink size={8}/>
+                  </a>
+                )}
+              </div>
             </div>
+            <button onClick={e => { e.stopPropagation(); setModal(p) }} className="text-gray-300 hover:text-gray-500 mt-0.5">
+              <Pencil size={12}/>
+            </button>
           </div>
-          <button onClick={() => setModal(p)} className="text-gray-300 hover:text-gray-500 mt-0.5">
-            <Pencil size={12}/>
-          </button>
+
+          {abierto && (
+            <div className="px-4 pb-4 pt-1 ml-7">
+              <div className="grid grid-cols-2 gap-x-6 gap-y-3">
+                <div>
+                  <label className="block text-[10px] text-gray-500 mb-1">Tipo</label>
+                  <select value={p.tipo || 'Gestión'} onChange={e => updateCampo(p, { tipo: e.target.value })}
+                    className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-md outline-none focus:border-[#2570ba] bg-white">
+                    {TIPOS.map(t => <option key={t}>{t}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-gray-500 mb-1">Asignada</label>
+                  <div className="flex gap-2">
+                    {ASIGNA.map(a => (
+                      <button key={a} type="button" onClick={() => updateCampo(p, { asignada_a: a })}
+                        className={`flex-1 py-1.5 text-xs font-semibold rounded-md border transition-colors ${p.asignada_a === a ? (a === 'MT' ? 'bg-orange-500 text-white border-orange-500' : 'bg-purple-600 text-white border-purple-600') : 'border-gray-200 bg-white text-gray-500 hover:bg-gray-50'}`}>
+                        {a}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-gray-500 mb-1">Fecha límite</label>
+                  <input type="date" value={p.fecha_limite || ''}
+                    onChange={e => updateCampo(p, { fecha_limite: e.target.value || null })}
+                    className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-md outline-none focus:border-[#2570ba] bg-white"/>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-gray-500 mb-1">Creado</label>
+                  <p className="py-1.5 text-xs text-gray-600">{fechaCL(p.created_at)}</p>
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-[10px] text-gray-500 mb-1">Link de Drive</label>
+                  <input defaultValue={p.link_drive || ''} placeholder="https://docs.google.com/…"
+                    onBlur={e => { const v = e.target.value.trim() || null; if (v !== (p.link_drive || null)) updateCampo(p, { link_drive: v }) }}
+                    className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-md outline-none focus:border-[#2570ba] bg-white"/>
+                </div>
+              </div>
+              <div className="border-t border-dashed border-gray-300 mt-3 pt-3">
+                <label className="block text-[10px] text-gray-500 mb-1">Descripción</label>
+                <textarea defaultValue={p.descripcion} rows={4}
+                  onBlur={e => { const v = e.target.value.trim(); if (v && v !== p.descripcion) updateCampo(p, { descripcion: v }) }}
+                  className="w-full px-2.5 py-2 text-xs text-gray-700 leading-relaxed border border-gray-200 rounded-md outline-none focus:border-[#2570ba] bg-white resize-y"/>
+              </div>
+            </div>
+          )}
         </div>
-      ))}
+        )
+      })}
 
       {listos.map(p => (
         <div key={p.id} className="flex items-start gap-3 px-4 py-3 border border-gray-100 rounded-xl bg-white opacity-50">
